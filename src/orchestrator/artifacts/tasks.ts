@@ -13,6 +13,9 @@ import { missingTemplateSections } from "./validate.ts";
  */
 const TASK_FILE = /^T-\d{3}\.md$/;
 
+/** Where the Tech Lead writes the task files, relative to the product repo. */
+export const TASKS_DIR = "docs/tasks";
+
 const TaskFrontmatter = z.object({
   id: z.string().regex(/^T-\d{3}$/),
   title: z.string().min(1),
@@ -67,6 +70,20 @@ export function parseTask(fileName: string, raw: string): { task?: Task; problem
   };
 
   return { task, problems: [] };
+}
+
+/** Every task in a folder, in id order. Assumes the folder already passed validation. */
+export function readTasks(dir: string): Task[] {
+  return taskFiles(dir).flatMap((name) => {
+    const { task } = parseTask(name, readFileSync(join(dir, name), "utf8"));
+
+    return task ? [task] : [];
+  });
+}
+
+/** The first task, in id order, that is not done yet and whose dependencies all are. */
+export function nextReadyTask(tasks: Task[], done: Record<string, unknown>): Task | undefined {
+  return tasks.find((task) => !done[task.id] && task.dependsOn.every((id) => done[id]));
 }
 
 /**

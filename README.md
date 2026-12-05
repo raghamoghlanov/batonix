@@ -1,7 +1,7 @@
 # AI Software Factory
 
-Idea → PRD → UX spec → data model → architecture → tasks
-(next: tests → code → review → security).
+Idea → PRD → UX spec → data model → architecture → tasks → test plan → for each task:
+failing tests → code → review → merge (next: security).
 Each role is performed by an off-the-shelf agent CLI on a **subscription** (currently Claude Code),
 with no API keys. Orchestration is a LangGraph graph; state lives in SQLite (SqliteSaver).
 
@@ -24,6 +24,7 @@ factory approve habit-tracker                # approve the gate
 factory reject habit-tracker -m "what to fix"
 factory resume habit-tracker                 # continue after a crash / rate limit / login / block
 factory logs business-analyst habit-tracker  # what the agent did
+factory logs T-003/developer habit-tracker   # the same for one stage of a task
 ```
 
 In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]pprove [e]dit [r]eject [q]uit`.
@@ -37,6 +38,11 @@ In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]ppro
 | 3 | Data Analyst | `docs/03-data-model.md` | |
 | 4 | Architect | `docs/04-architecture.md` | `arch` (on): reviews stages 2–4 |
 | 5 | Tech Lead | `docs/tasks/T-NNN.md` with dependencies | `tasks` (off) |
+| 6 | QA Lead | `docs/05-test-plan.md` | |
+| 7 | Task loop, per task in its own worktree: QA → Developer → Reviewer (another model) → merge | tests, code, `docs/reports/review-T-NNN.md` | |
+
+The product's `factory.yaml` (created by the setup task) names its `install`, `check` and
+`test` commands; the factory runs them itself to decide whether a task is done.
 
 Gates are switched on and off in `pipelines/default.yaml`.
 
@@ -47,10 +53,10 @@ Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARC
 | Where | What |
 |---|---|
 | `roles/<id>.md` | role: frontmatter (provider, model, tools, inputs/outputs, template) + agent instructions |
-| `templates/` | artifact templates (`prd`, `ux-spec`, `data-model`, `architecture`, `task`) and shared agent rules (`AGENTS.md`) |
+| `templates/` | artifact templates (`prd`, `ux-spec`, `data-model`, `architecture`, `task`, `test-plan`, `review`) and shared agent rules (`AGENTS.md`) |
 | `pipelines/default.yaml` | workspace folder, limits, gates, per-role provider/model overrides |
 | `src/orchestrator/graph/graph.ts` | stage order (the LangGraph graph) |
-| `src/orchestrator/nodes/` | `role-node.ts` (runs the agent, validation, retries, resume), `gate-node.ts`, `pause-node.ts` |
+| `src/orchestrator/nodes/` | `stage-runner.ts` (runs the agent, validation, retries, resume), document and task stages, task loop, gates, pause |
 | `src/adapters/` | the common `AgentAdapter` interface and `claude.ts` |
 
 Product repo: `docs/` (artifacts), `AGENTS.md` (+ `CLAUDE.md` → symlink), `.factory/`
@@ -73,3 +79,6 @@ to the commit before the stage and starts over.
 npm run check   # biome check --write + tsc
 npm test        # vitest
 ```
+
+`npm test` includes end-to-end runs of the whole pipeline with a fake agent
+(`tests/fake-agent/fake-claude.ts` in place of `claude`): no subscription is used.

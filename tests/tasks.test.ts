@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import { FACTORY_ROOT } from "../src/config.ts";
 import {
   findDependencyCycle,
+  nextReadyTask,
   parseTask,
+  type Task,
   validateTaskFolder,
 } from "../src/orchestrator/artifacts/tasks.ts";
 
@@ -122,5 +124,33 @@ describe("findDependencyCycle", () => {
     ]);
 
     expect(cycle).toEqual(["T-001", "T-003", "T-002", "T-001"]);
+  });
+});
+
+describe("nextReadyTask", () => {
+  const task = (id: string, dependsOn: string[] = []): Task => ({
+    id,
+    title: id,
+    type: "feature",
+    dependsOn,
+    stories: [],
+    body: "",
+  });
+
+  const tasks = [task("T-001"), task("T-002", ["T-001"]), task("T-003", ["T-001"])];
+
+  it("starts with the task that has no dependencies", () => {
+    expect(nextReadyTask(tasks, {})?.id).toBe("T-001");
+  });
+
+  it("picks the lowest id whose dependencies are done", () => {
+    expect(nextReadyTask(tasks, { "T-001": "done" })?.id).toBe("T-002");
+    expect(nextReadyTask(tasks, { "T-001": "done", "T-002": "done" })?.id).toBe("T-003");
+  });
+
+  it("returns nothing when every task is done", () => {
+    expect(nextReadyTask(tasks, { "T-001": "done", "T-002": "done", "T-003": "done" })).toBe(
+      undefined,
+    );
   });
 });

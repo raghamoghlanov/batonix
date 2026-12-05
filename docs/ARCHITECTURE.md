@@ -1,15 +1,20 @@
-# How the factory works (state: step 2)
+# How the factory works (state: step 3)
 
 This document describes how the code works **today**:
 
 ```
 idea → Business Analyst (PRD) → GATE prd
      → Designer (UX spec) → Data Analyst (data model) → Architect (architecture) → GATE arch
-     → Tech Lead (task files with dependencies) → GATE tasks (off by default) → end
+     → Tech Lead (task files with dependencies) → GATE tasks (off by default)
+     → QA Lead (test plan)
+     → task loop, one task at a time, each on its own branch in its own git worktree:
+         QA writes failing tests (features only) → Developer makes them pass
+         → Reviewer approves or sends it back → merge into the base branch
+     → end
 ```
 
-At each gate a human approves the result or sends it back for rework. QA, developers,
-review and security will be added in the same places described below.
+At each gate a human approves the result or sends it back for rework. Security and the
+final merge gate will be added in the same places described below.
 
 Contents:
 
@@ -26,6 +31,7 @@ Contents:
 11. [Failures and resume](#11-failures-and-resume)
 12. [What is on disk](#12-what-is-on-disk)
 13. [How to add a new stage](#13-how-to-add-a-new-stage)
+14. [Testing without a subscription](#14-testing-without-a-subscription)
 
 ---
 
@@ -55,7 +61,7 @@ Layers, top to bottom:
  src/orchestrator/graph/ ─── the LangGraph graph: which nodes, where to go next
       │
       ▼
- src/orchestrator/nodes/ ─── what each node does (role-node, gate-node, pause-node)
+ src/orchestrator/nodes/ ─── what each node does (stage runner, role and task stages, gates, pause)
       │
       ▼
  src/adapters/claude.ts ─── starts `claude -p …` as a child process
@@ -79,7 +85,11 @@ three things do not mix.
 | `src/config.ts` | Reads `pipelines/default.yaml`: workspace folder, limits, gates, per-role overrides. |
 | `src/orchestrator/graph/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
 | `src/orchestrator/graph/graph.ts` | The graph itself: nodes, transitions, SQLite. |
-| `src/orchestrator/nodes/role-node.ts` | The role node: runs the agent, validates, retries, resumes. The most important file. |
+| `src/orchestrator/nodes/stage-runner.ts` | Runs one stage through its agent: retries, validation, resume, pauses. The most important file. |
+| `src/orchestrator/nodes/role-node.ts` | Document stages (BA … Tech Lead, QA Lead): the agent works in the product repo, the result is checked against a template. |
+| `src/orchestrator/nodes/task-role-nodes.ts` | Task stages (QA, Developer, Reviewer): the agent works in the task's worktree, the result is checked with the product's own commands and the review verdict. |
+| `src/orchestrator/nodes/pick-task-node.ts` | Start of a task-loop round: picks the next ready task and opens its worktree. |
+| `src/orchestrator/nodes/merge-task-node.ts` | End of a round: merges the task branch and removes the worktree. |
 | `src/orchestrator/nodes/gate-node.ts` | The gate node: waits for approve / reject. |
 | `src/orchestrator/nodes/pause-node.ts` | The pause node: waits for a human after a rate limit, expired login or block. |
 | `src/orchestrator/roles/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
@@ -87,6 +97,7 @@ three things do not mix.
 | `src/orchestrator/roles/prompts.ts` | Builds the task text for each agent run. |
 | `src/orchestrator/artifacts/validate.ts` | Checks that an agent's document matches its template. |
 | `src/orchestrator/artifacts/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
+| `src/orchestrator/artifacts/review.ts` | Reads the reviewer's report: the verdict in its frontmatter and the blocking findings. |
 | `src/orchestrator/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
 | `src/orchestrator/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `FactoryError`. |
 | `src/orchestrator/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻). |
@@ -95,7 +106,9 @@ three things do not mix.
 | `src/adapters/registry.ts` | Map of "provider id → adapter". |
 | `src/adapters/env.ts` | Strips API keys from the agent's environment; a command-running helper. |
 | `src/workspace/project.ts` | Creating and finding product repos. |
-| `src/workspace/git.ts` | git wrappers: commit, reset, HEAD. |
+| `src/workspace/git.ts` | git wrappers: commit, reset, HEAD, branches, changed files. |
+| `src/workspace/worktree.ts` | A git worktree and branch per task; merging the branch back. |
+| `src/workspace/product-commands.ts` | Reads the product's `factory.yaml` (install / check / test commands) and runs them. |
 | `src/workspace/journal.ts` | Stage journal (`.factory/journal.json`) for resuming in the middle of a stage. |
 
 Who imports whom (arrow = "uses"):
@@ -108,20 +121,29 @@ graph TD
   cli --> registry[adapters/registry.ts]
   runner --> graphts[orchestrator/graph/graph.ts]
   graphts --> rolenode[orchestrator/nodes/role-node.ts]
+  graphts --> tasknodes[orchestrator/nodes/task-role-nodes.ts]
+  graphts --> picknode[orchestrator/nodes/pick-task-node.ts]
+  graphts --> mergenode[orchestrator/nodes/merge-task-node.ts]
+  rolenode --> runnerts[orchestrator/nodes/stage-runner.ts]
+  tasknodes --> runnerts
+  tasknodes --> review[orchestrator/artifacts/review.ts]
+  tasknodes --> commands[workspace/product-commands.ts]
+  picknode --> worktree[workspace/worktree.ts]
+  mergenode --> worktree
   graphts --> gatenode[orchestrator/nodes/gate-node.ts]
   graphts --> pausenode[orchestrator/nodes/pause-node.ts]
   graphts --> state[orchestrator/graph/state.ts]
-  rolenode --> roles[orchestrator/roles/roles.ts]
-  rolenode --> prompts[orchestrator/roles/prompts.ts]
+  runnerts --> roles[orchestrator/roles/roles.ts]
+  runnerts --> prompts[orchestrator/roles/prompts.ts]
   rolenode --> validate[orchestrator/artifacts/validate.ts]
   rolenode --> tasks[orchestrator/artifacts/tasks.ts]
   tasks --> validate
   tasks --> frontmatter[orchestrator/artifacts/frontmatter.ts]
   roles --> frontmatter
-  rolenode --> progress[orchestrator/progress.ts]
-  rolenode --> registry
-  rolenode --> journal
-  rolenode --> git[workspace/git.ts]
+  runnerts --> progress[orchestrator/progress.ts]
+  runnerts --> registry
+  runnerts --> journal
+  runnerts --> git[workspace/git.ts]
   gatenode --> git
   pausenode --> journal
   registry --> claude[adapters/claude.ts]
@@ -150,6 +172,8 @@ export const FactoryState = Annotation.Root({
   stages:   Annotation<Record<string, StageStatus>>({ reducer: merge, default: () => ({}) }),
   gates:    Annotation<Record<string, GateRecord>>({ reducer: merge, default: () => ({}) }),
   feedback: Annotation<Record<string, string>>({ reducer: merge, default: () => ({}) }),
+  tasks:    Annotation<Record<string, "done">>({ reducer: merge, default: () => ({}) }),
+  currentTask: Annotation<CurrentTask | null>({ reducer: (_a, b) => b, default: () => null }),
   pause:    Annotation<PauseInfo | null>({ reducer: (_a, b) => b, default: () => null }),
   next:     Annotation<string>({ reducer: (_a, b) => b, default: () => "" }),
 });
@@ -245,8 +269,17 @@ graph LR
   GA -- approve --> TL[tech-lead]
   GA -- reject --> AR
   TL --> GT[gate_tasks]
-  GT -- approve --> END((END))
+  GT -- approve --> QL[qa-lead]
   GT -- reject --> TL
+  QL --> PICK[pick_task]
+  PICK -- feature --> QA[qa]
+  PICK -- "setup / chore" --> DEV[developer]
+  QA --> DEV
+  DEV --> REV[reviewer]
+  REV -- changes --> DEV
+  REV -- approve --> MERGE[merge_task]
+  MERGE --> PICK
+  PICK -- "all tasks merged" --> END((END))
   ANY["any role node"] -. "pause != null" .-> WAIT[await_human]
   WAIT -. "next = that stage" .-> ANY
   WAIT -- abort --> END
@@ -263,11 +296,18 @@ The nodes:
 | `architect` | `makeRoleNode("architect", "gate_arch")` | Writes the architecture (`docs/04-architecture.md`). |
 | `gate_arch` | `makeGateNode({ id: "arch", stage: "architect", nextNodeOnApprove: "tech-lead" })` | Shows the UX spec, data model and architecture together. A rejection goes back to the Architect only. |
 | `tech-lead` | `makeRoleNode("tech-lead", "gate_tasks")` | Writes one file per task in `docs/tasks/`. |
-| `gate_tasks` | `makeGateNode({ id: "tasks", stage: "tech-lead", nextNodeOnApprove: END })` | Review of the task list. Off by default (`gates: { tasks: false }`). |
+| `gate_tasks` | `makeGateNode({ id: "tasks", stage: "tech-lead", nextNodeOnApprove: "qa-lead" })` | Review of the task list. Off by default (`gates: { tasks: false }`). |
+| `qa-lead` | `makeRoleNode("qa-lead", "pick_task")` | Writes the test plan (`docs/05-test-plan.md`). |
+| `pick_task` | `pickTaskNode` | Picks the next task whose dependencies are merged, opens its worktree, sets `currentTask`. Sends features to `qa`, setup and chore tasks straight to `developer`. No task left → END. |
+| `qa` | `makeTaskRoleNode("qa")` | Writes failing tests for the current task. |
+| `developer` | `makeTaskRoleNode("developer")` | Implements the task until the product's `install`, `check` and `test` commands pass. |
+| `reviewer` | `makeTaskRoleNode("reviewer")` | Writes `docs/reports/review-T-NNN.md` with a verdict: `approve` → `merge_task`, `changes` → back to `developer`. |
+| `merge_task` | `mergeTaskNode` | Merges `task/T-NNN` into the base branch, removes the worktree, marks the task done → `pick_task`. |
 | `await_human` | `pauseNode` | The shared stop when a stage needs a human: subscription limit, login needed, stage blocked. |
 
 Designer and Data Analyst run one after another, not in parallel: the data model is built
-from the screens and flows of the UX spec.
+from the screens and flows of the UX spec. Tasks also run one at a time: each still gets its
+own worktree and branch, so running several at once later only changes `pick_task`.
 
 `NODE_NAMES` is the `as const` list of all node names. `NodeName` is "one of them" and
 `NextNode` is `NodeName | END`: the type of `nextNodeOnSuccess` and `nextNodeOnApprove`,
@@ -322,17 +362,20 @@ Opens this project's SQLite database, compiles the graph and returns a `config` 
 | Folder | Files | About |
 |---|---|---|
 | `graph/` | `graph.ts`, `state.ts` | the LangGraph graph and the state it carries |
-| `nodes/` | `role-node.ts`, `gate-node.ts`, `pause-node.ts` | what each kind of node does |
+| `nodes/` | `stage-runner.ts`, `role-node.ts`, `task-role-nodes.ts`, `pick-task-node.ts`, `merge-task-node.ts`, `gate-node.ts`, `pause-node.ts` | what each kind of node does |
 | `roles/` | `role-ids.ts`, `roles.ts`, `prompts.ts` | who the agents are and what they are told |
-| `artifacts/` | `validate.ts`, `tasks.ts`, `frontmatter.ts` | checking the documents and task files agents write |
+| `artifacts/` | `validate.ts`, `tasks.ts`, `review.ts`, `frontmatter.ts` | checking the documents, task files and review reports agents write |
 | (root) | `errors.ts`, `progress.ts` | error classes and terminal output, used everywhere |
 
 ### graph/state.ts
 
 Besides `FactoryState` (see section 3), this file has the types for stops:
 
-- `PauseInfo`: why a stage stopped. `kind` = `rate_limit` | `auth` | `blocked`, which stage,
-  a message, when the limit resets, a hint, the list of validation problems.
+- `PauseInfo`: why a stage stopped. `kind` = `rate_limit` | `auth` | `blocked`, which stage
+  node to return to, its journal key when that differs (`T-003/developer`), a message, when
+  the limit resets, a hint, the list of validation problems.
+- `CurrentTask`: the task the loop works on: id, title, type, branch, base branch, worktree
+  folder, the test files QA wrote, and how many times the reviewer sent it back.
 - `GatePayload`: what to show at a gate: gate id, stage, files to review.
 - `InterruptPayload = GatePayload | PauseInfo`: what a node passes to `interrupt()`.
 - `GateAnswer` (`approve` / `reject` + comment) and `PauseAnswer`
@@ -345,7 +388,9 @@ State fields:
 | `projectDir` | Path to the product repo. Set once by `factory run`. |
 | `stages` | Status of each stage: `done` / `paused` / `blocked`. |
 | `gates` | Gate decisions: `approved` / `rejected`, comment, time. |
-| `feedback` | A comment for the next run of a stage (for example a rejection text). |
+| `feedback` | A comment for the next run of a role (a gate rejection, review findings for the developer). |
+| `tasks` | Tasks already merged: `{ "T-001": "done" }`. |
+| `currentTask` | The task in progress (`CurrentTask`), `null` between tasks. |
 | `pause` | When not `null`, the graph must go to `await_human`. |
 | `next` | Where to go after the current node. |
 
@@ -353,13 +398,13 @@ State fields:
 
 See section 4.
 
-### nodes/role-node.ts: the role node (`makeRoleNode`)
+### nodes/stage-runner.ts: running one stage (`runStage`)
 
-`makeRoleNode(roleId, nextNodeOnSuccess)` returns a node function. The node resolves
-everything it needs once (`prepareStage`) and hands it to `runStage`, which reads as a plan:
+Every agent stage, document or task, runs through the same `runStage(stage)`. It reads as a
+plan:
 
 ```ts
-async function runStage(stage, nextNodeOnSuccess) {
+export async function runStage(stage) {
   let run = startOrContinueRun(stage);
 
   while (true) {
@@ -374,32 +419,39 @@ async function runStage(stage, nextNodeOnSuccess) {
       continue;
     }
 
-    const problems = validateOutputs(stage);
-    if (problems.length === 0) return completeStage(stage, nextNodeOnSuccess);
+    const problems = stage.validate(run.entry);
+    if (problems.length === 0) return completeStage(stage);
     run = retryWithProblems(stage, run, problems);
   }
 }
 ```
 
-Two small types carry the work between steps:
+`Stage` holds everything resolved once per node run. `stageBase(roleId, key, state)` fills
+the common part (role, adapter, project, journal, feedback for the role, retry limit); the
+node that builds the stage adds the five fields that differ:
 
-- `Stage`: everything resolved once per node run (role, adapter, project, journal, template
-  path, gate feedback, retry limit).
-- `StageRun`: the journal entry and the `RunMode` of the next agent run: `fresh` (the full
-  task), `interrupted` ("finish what you started") or `quality` ("fix these problems").
+| Field | Document stage (`role-node.ts`) | Task stage (`task-role-nodes.ts`) |
+|---|---|---|
+| `key` (journal key, log name) | the role id | `T-003/developer` |
+| `cwd` | the product repo | the task's worktree |
+| `brief` (what the prompt says) | inputs, outputs and template from the role file | built per task: task file, branch, protected test files… |
+| `validate(entry)` | template check of each output | changed files, product commands, review verdict |
+| `finish(entry)` | `{ next: nextNodeOnSuccess }` | the next node of the loop, plus `currentTask` / `feedback` updates |
+
+`StageRun` carries the journal entry and the `RunMode` of the next agent run: `fresh` (the
+full task), `interrupted` ("finish what you started"), `quality` ("fix these problems") or
+`revision` ("rework after this feedback").
 
 The steps, in the order the file defines them:
 
 | Function | What it does |
 |---|---|
-| `prepareStage` | Loads `roles/<id>.md` (`loadRole`), picks the adapter (`getAdapter`), opens the journal. |
-| `startOrContinueRun` | A journal entry with `status: "running"` means the last run never finished (killed or paused): `continueRun` keeps the **same agent session** in mode `interrupted` or `quality`. Otherwise `startRun` writes a new entry: new `sessionId`, `headBefore` = current git HEAD, attempt 1, mode `fresh`. |
+| `startOrContinueRun` | A journal entry with `status: "running"` means the last run never finished: `continueRun` keeps the **same agent session** in mode `interrupted` or `quality`. A finished entry plus feedback for the role (a gate rejection, review findings) → `reviseRun` continues **the same session** in mode `revision`, so the agent keeps its context. Otherwise `startRun`: new `sessionId`, `headBefore` = current HEAD of `cwd`, attempt 1, mode `fresh`. |
 | `runAgentOnce` | Builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: `session` → `markSessionStarted`, `tool` → printed, `done` / `error` → remembered. |
-| `promptFor` | A new session gets `taskPrompt` (full task); a resumed one gets `qualityPrompt` or `interruptedPrompt`. |
+| `promptFor` | A new session gets `taskPrompt` (full task); a resumed one gets `revisionPrompt`, `qualityPrompt` or `interruptedPrompt`. |
 | `reactToError` | A flat list of reactions, see below. Returns `stop(update)` or `retry(run)`. |
-| `validateOutputs` | `validateOutput` for every output: an output ending in `/` is a folder of task files (`validateTaskFolder`), anything else is one document (`validateArtifact`). |
 | `retryWithProblems` | Attempt + 1, mode `quality`, the problems go into the next prompt. |
-| `completeStage` | git commit as `factory/<role>`, journal `done`, returns `{ stages: done, next: nextNodeOnSuccess }`. |
+| `completeStage` | git commit in `cwd` as `factory/<role>`, journal `done`, then merges in what `finish` returned. |
 
 `reactToError`:
 
@@ -408,13 +460,50 @@ The steps, in the order the file defines them:
 | `Fatal` | throw: the graph stops |
 | `RateLimit` | `stop(pauseForRateLimit)` |
 | `AuthExpired` | `stop(pauseForLogin)` |
-| `Transient` + `session_not_found` | `retry(restartWithNewSession)`: git reset to `headBefore`, new session |
+| `Transient` + `session_not_found` | `retry(restartWithNewSession)`: git reset of `cwd` to `headBefore`, new session |
 | other `Transient`, retries used up | `stop(blockedByFailures)` |
 | other `Transient` | `retry(waitAndRetry)`: wait 5 / 20 / 60 s, continue the same session |
 
-Important: the role node **never calls `interrupt()` itself**. When a human is needed it
-returns `pause: {...}` (built by `pauseStage`), and the router sends the graph to
-`await_human`. That keeps the "wait for a human" logic in one place.
+Important: a stage **never calls `interrupt()` itself**. When a human is needed it returns
+`pause: {...}` (built by `pauseStage`), and the router sends the graph to `await_human`.
+That keeps the "wait for a human" logic in one place.
+
+### nodes/role-node.ts: document stages (`makeRoleNode`)
+
+`makeRoleNode(roleId, nextNodeOnSuccess)` builds a `Stage` from the role file: the agent
+works in the product repo, reads `inputs`, writes `outputs`, and `validate` checks each
+output (`validateOutput`): an output ending in `/` is a folder of task files
+(`validateTaskFolder`), anything else is one document (`validateArtifact`).
+
+### nodes/task-role-nodes.ts: QA, Developer, Reviewer (`makeTaskRoleNode`)
+
+`makeTaskRoleNode(roleId)` takes `state.currentTask` and builds the stage for that role
+(`qaStage`, `developerStage`, `reviewerStage`). All three work in the task's worktree; the
+template folder of the product is passed as a readable folder (`--add-dir`), since it lies
+outside the worktree.
+
+| Role | Told | `validate` | `finish` |
+|---|---|---|---|
+| QA | the task file, test plan, architecture; "write only tests, they must fail" | some file changed; `install` succeeds; `test` **fails** | stores the changed files as `currentTask.testFiles` → `developer` |
+| Developer | the task file and design docs; the protected test files; in a setup task: create `factory.yaml` | no change to `testFiles`; `install`, `check`, `test` all succeed | → `reviewer` |
+| Reviewer | the task file, architecture; "run `git diff <base>...HEAD`"; the review round | the report matches `review.md`, has a valid verdict, and no other file changed | `approve` → `merge_task`; `changes` → findings into `feedback.developer`, `reviewRounds + 1` → `developer`, or a `blocked` pause on the developer after `review_rounds` rounds |
+
+The orchestrator runs the product's commands itself (`product-commands.ts`): the agent may
+say "tests pass", but the stage ends only when the orchestrator saw them pass. A failed
+command becomes a problem with the last 40 lines of its output, which the agent gets in the
+next attempt.
+
+### nodes/pick-task-node.ts and nodes/merge-task-node.ts
+
+- `pickTaskNode` reads `docs/tasks/` (`readTasks`), takes the first task by id whose
+  dependencies are all in `state.tasks` (`nextReadyTask`), opens its worktree
+  (`openTaskWorktree`) and fills `currentTask`. No task left → END. Tasks left but none ready
+  cannot happen after validation, so it throws.
+- `mergeTaskNode` merges the branch into the base branch (`mergeTaskBranch`), removes the
+  worktree, adds the task to `state.tasks`, clears `currentTask` → `pick_task`.
+
+Both are safe to run twice: an existing worktree is reused, an already merged branch is
+skipped. That matters because LangGraph reruns a node that was interrupted.
 
 ### nodes/gate-node.ts: the gate node (`makeGateNode`)
 
@@ -425,7 +514,7 @@ returns `pause: {...}` (built by `pauseStage`), and the router sends the graph t
 3. After resume (the node runs again and `interrupt()` returns the answer):
    - `commitCustomerEdits` commits whatever the human edited by hand as
      `gate(prd): customer edits`;
-   - `approve` → `next = nextNodeOnApprove` (`designer`, `tech-lead` or `END`);
+   - `approve` → `next = nextNodeOnApprove` (`designer`, `tech-lead` or `qa-lead`);
    - `reject` → stores the comment in `feedback[gate.stage]` and sets `next = gate.stage`:
      the graph goes back to that stage (for `gate_prd` the BA, for `gate_arch` the
      Architect), which gets the comment in its task.
@@ -435,7 +524,8 @@ returns `pause: {...}` (built by `pauseStage`), and the router sends the graph t
 1. Takes `state.pause` and calls `interrupt(pause)`. The graph stops.
 2. After resume:
    - `abort` → end of the graph;
-   - `retry` on a blocked stage → `giveFreshAttempts` resets the attempts to 1 in the journal;
+   - `retry` on a blocked stage → `giveFreshAttempts` resets the attempts to 1 in the journal
+     (under `journalKey`, e.g. `T-003/developer`, when set);
    - in every case `pause = null`, `next = <stage>` → the graph runs the stage node again,
      and it continues the same agent session from the journal.
 
@@ -478,16 +568,19 @@ An agent gets its instructions from **four layers**:
 |---|---|---|
 | 1. Shared project rules | `AGENTS.md` in the product repo (`CLAUDE.md` links to it) | Claude Code reads `CLAUDE.md` by itself |
 | 2. Role | `roles/<id>.md` | `--append-system-prompt` |
-| 3. Document template | `.factory/templates/<template>.md` | the task asks the agent to read it |
+| 3. Document template | `.factory/templates/<template>.md` | the task names it by absolute path |
 | 4. Task for this run | `prompts.ts` | `-p "<text>"` |
 
 `prompts.ts` is layer 4:
 
-- `taskPrompt(role, { feedback, problems })`: the full task, built from sections:
-  `inputsSection` (files to read), `outputsSection` (files to create; a folder output reads
-  "the folder X: one file per item", and the template applies to every file written),
-  `feedbackSection` (the customer's comment after a rejection) and `problemsSection` (the
-  problems from the last validation).
+- `taskPrompt(title, brief, { feedback, problems })`: the full task. `StageBrief` says what
+  the run is about: `inputs`, `outputs`, an absolute `templatePath` and stage `notes`. The
+  prompt is built from sections: `inputsSection` (files to read), `outputsSection` (what to
+  produce; a folder output reads "the folder X: one file per item", and the template
+  applies to every file written), `notesSection` (e.g. the task's branch and protected test
+  files), `feedbackSection` (a rejection comment or review findings) and `problemsSection`
+  (the problems from the last validation).
+- `revisionPrompt(feedback)`: to continue a finished session after feedback.
 - `interruptedPrompt()`: to continue a session after a failure: "check what is already done
   and finish".
 - `qualityPrompt(problems)`: to continue a session after failed validation.
@@ -535,6 +628,15 @@ stories: [US-003]
 
 Later steps will read the same files with `parseTask` to pick the next task whose
 dependencies are done.
+
+### artifacts/review.ts
+
+The reviewer's report starts with a frontmatter `verdict: approve | changes`.
+`readReview(dir, path)` returns the verdict and the text of `## Blocking findings`
+(`sectionText` from `validate.ts`), or the problems: no verdict, or `changes` with no
+blocking findings.
+
+`tasks.ts` also has `readTasks(dir)` and `nextReadyTask(tasks, done)` for the task loop.
 
 ### artifacts/frontmatter.ts
 
@@ -636,12 +738,12 @@ commands (`commander`); each command points to a named handler function defined 
 | Command | What it calls |
 |---|---|
 | `factory run <idea.md> [-n name] [-w folder]` | `initProject()` creates the product repo → `drive(project, { projectDir })`, a new graph run. |
-| `factory status [project]` | `inspect()` + the journal. Prints the stages, gate decisions and where the graph is waiting. |
+| `factory status [project]` | `inspect()` + the journal. Prints the stages (task stages as `T-003/developer`), gate decisions, how many tasks are merged and the current one, and where the graph is waiting. |
 | `factory approve [project]` | Checks the graph is stopped at a gate → `drive(project, Command({ resume: { decision: "approve" } }))`. |
 | `factory reject [project] -m "…"` | The same with `decision: "reject"` and the comment. |
 | `factory resume [project]` | Looks at `inspect()` and picks a case (see below). |
 | `factory abort [project]` | Only for a pause or block: `Command({ resume: { action: "abort" } })`. |
-| `factory logs <role> [project]` | Reads `.factory/runs/<role>.jsonl` (Claude's raw output) and prints the tool calls and text. |
+| `factory logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.factory/runs/<stage>.jsonl` (Claude's raw output) and prints the tool calls and text. |
 | `factory list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
 | `factory doctor` | Calls `doctor()` on every adapter: CLI installed, no API key set. |
 
@@ -659,7 +761,7 @@ if (snapshot.next.length > 0) return drive(project, null);
 console.log("Pipeline already finished.");
 ```
 
-`status` is built from small line builders (`stageLine`, `gateLine`, `whereStoppedLine`), and
+`status` is built from small line builders (`stageLine`, `gateLine`, `tasksLine`, `whereStoppedLine`), and
 `logs` turns each raw stream-json record into readable lines (`describeLogRecord`).
 
 `[project]` is always optional: `resolveProject()` looks for it as a path, as a name in the
@@ -684,9 +786,10 @@ interface AgentAdapter {
 ```
 
 `run()` receives an `AgentTask` (folder, task, role instructions, model, tools, timeout,
-session id, `resume`) and yields a stream of **normalized events**:
+session id, `resume`, extra readable folders) and yields a stream of **normalized events**:
 `session`, `tool`, `text`, `rate_limit`, `done`, `error`. The role node knows only these
-events and does not know which CLI is underneath.
+events and does not know which CLI is underneath. `readableDirs` become `--add-dir <dir>` for
+Claude: a task stage works in a worktree but reads the templates in the product's `.factory/`.
 
 ### claude.ts: the Claude Code implementation
 
@@ -754,10 +857,42 @@ never allow that.
 - `headSha()`: the current commit (saved as `headBefore` before a stage).
 - `resetTo(dir, sha)`: `git reset --hard` + `git clean -fd`, rolls back a stage's unfinished
   work.
+- `currentBranch`, `branchExists`, `isMerged(dir, branch, into)`.
+- `changedSince(dir, sha)`: files changed since a commit, including uncommitted and new
+  ones; `changedBetween(dir, from, to)`: files that differ between two commits. The task
+  stages use them to see what an agent touched.
+
+### worktree.ts
+
+- `openTaskWorktree(project, taskId)` creates `<workspace>/<name>.worktrees/T-003` on a new
+  branch `task/T-003` from the product repo's current branch, or returns it if it already
+  exists. The worktrees live next to the product repo, not inside it, so the product's own
+  tools never see them.
+- `mergeTaskBranch(project, branch, title)` commits any human edits in the product repo,
+  skips a branch that is already merged, and merges with `--no-ff`. A conflict aborts the
+  merge and throws a `Fatal` error that says how to finish by hand.
+- `removeTaskWorktree(project, dir)`.
+
+### product-commands.ts
+
+`factory.yaml` in the product root is the contract between the factory and the product:
+
+```yaml
+install: npm ci          # optional
+check: npm run check     # lint and type checks
+test: npm test           # all tests, once, no watch mode
+```
+
+The setup task (T-001) creates it. `readProductCommands(dir)` parses it with zod;
+`runProductCommand(dir, command)` runs one through `sh -c` with `CI=true`, without API keys
+and with the `command_timeout_minutes` limit, and returns `ok` plus the last 40 lines of
+output; `commandProblem` turns a failure into a problem for the agent.
 
 ### journal.ts
 
-The file `.factory/journal.json`, one entry per stage:
+The file `.factory/journal.json`, one entry per stage, keyed by the role id or, inside the
+task loop, by `T-003/developer`. `stageLogFile(project, key)` gives the stage's raw log,
+`.factory/runs/<key>.jsonl` with `/` turned into `-`:
 
 ```json
 {
@@ -797,7 +932,7 @@ sequenceDiagram
   BA->>BA: journal: new entry, sessionId, headBefore
   BA->>C: adapter.run(task)
   C-->>BA: events session, tool…, done
-  BA->>BA: validateOutputs (docs/01-prd.md): ok
+  BA->>BA: stage.validate (docs/01-prd.md): ok
   BA->>BA: git commit (factory/business-analyst)
   BA-->>G: { stages: done, next: "gate_prd" } → checkpoint
   G->>Gate: route() → gate_prd
@@ -843,6 +978,10 @@ Why there are two levels:
 | 3 failed validations | `await_human` with `blocked` and the problem list | answers `retry` → attempts reset → BA continues the session with those problems |
 | `Fatal` (CLI missing, broken config) | checkpoint before the node | after the fix, `drive(null)` runs the node again |
 | Waiting at a gate | checkpoint at `interrupt()` | shows the gate again |
+| Process killed in the middle of a task stage | checkpoint before it, `currentTask` in the state, journal `T-003/<role>` `running` | the same as for BA: the node reruns in the same worktree and continues the same session |
+| Developer's checks keep failing | `await_human` with `blocked`, the command output as problems, the worktree path | fix by hand in the worktree or answer `retry` |
+| Reviewer sent the task back `review_rounds` times | `blocked` pause on the developer with the findings | `retry` → one more developer round with the findings |
+| Merge conflict | `Fatal` from `mergeTaskBranch`, checkpoint before `merge_task` | merge by hand, commit, then `factory resume` reruns `merge_task`, which skips the merged branch |
 
 ---
 
@@ -857,6 +996,10 @@ docs/02-ux-spec.md         the UX spec from the Designer
 docs/03-data-model.md      the data model from the Data Analyst
 docs/04-architecture.md    the architecture from the Architect (key decisions inline)
 docs/tasks/T-NNN.md        one file per task from the Tech Lead
+docs/05-test-plan.md       the test plan from the QA Lead
+docs/reports/review-T-NNN.md   the reviewer's report for each task
+factory.yaml               the product's install / check / test commands (from T-001)
+src/, tests/, …            the product code, merged task by task
 AGENTS.md                  shared rules for all agents (layer 1)
 CLAUDE.md -> AGENTS.md     so Claude Code reads them automatically
 .gitignore                 ignores .factory/
@@ -864,8 +1007,11 @@ CLAUDE.md -> AGENTS.md     so Claude Code reads them automatically
   checkpoints.db           SQLite: the graph state (LangGraph)
   journal.json             stage journal (resume in the middle of a stage)
   templates/*.md           document templates (layer 3)
-  runs/<role>.jsonl        Claude's raw output, for factory logs
+  runs/<stage>.jsonl       Claude's raw output, for factory logs (T-003-developer.jsonl …)
 ```
+
+Next to it, `<name>.worktrees/T-NNN/` holds the worktree of the task in progress (removed
+after the merge), and git keeps a `task/T-NNN` branch per task.
 
 There is no central database: every project keeps its own state in its own `.factory/`
 folder. `factory list` finds projects by scanning the workspace for folders that have one.
@@ -874,7 +1020,7 @@ Cleaning up:
 
 | Goal | What to delete |
 |---|---|
-| Remove a project completely | the whole product repo folder (`~/Home/github/factory-workspace/<name>`) |
+| Remove a project completely | the product repo folder (`~/Home/github/factory-workspace/<name>`) and `<name>.worktrees/` next to it |
 | Run a project's pipeline again from the start, keeping the git history | `.factory/checkpoints.db` and `.factory/journal.json`; the next `factory resume` starts from the first stage |
 | Free space from old agent logs | `.factory/runs/*.jsonl` |
 
@@ -885,7 +1031,7 @@ AGENTS.md                  coding rules for agents working on the factory itself
 CLAUDE.md, GEMINI.md       symlinks to AGENTS.md
 roles/<id>.md              one role each: frontmatter + instructions (layer 2)
 templates/AGENTS.md        copied into every product repo
-templates/*.md             prd, ux-spec, data-model, architecture, task
+templates/*.md             prd, ux-spec, data-model, architecture, task, test-plan, review
 pipelines/default.yaml     workspace, limits, gates, per-role overrides
 src/                       code (sections above)
 tests/                     vitest
@@ -895,19 +1041,53 @@ tests/                     vitest
 
 ## 13. How to add a new stage
 
-Using a QA Engineer who writes a test plan after the Tech Lead as an example:
+Using a Security stage after the task loop as an example:
 
-1. `roles/qa.md`: frontmatter (`inputs: [docs/01-prd.md, docs/tasks/]`,
-   `outputs: [docs/05-test-plan.md]`, `template: test-plan.md`, model, tools) +
-   instructions.
-2. `templates/test-plan.md`: the `## …` headings the validator will require.
-3. `src/orchestrator/roles/role-ids.ts`: add `"qa"` to `ROLE_IDS`.
+1. `roles/security.md`: frontmatter (`inputs: [docs/04-architecture.md]`,
+   `outputs: [docs/reports/security-report.md]`, `template: security-report.md`, model,
+   tools) + instructions.
+2. `templates/security-report.md`: the `## …` headings the validator will require.
+3. `src/orchestrator/roles/role-ids.ts`: add `"security"` to `ROLE_IDS`.
 4. `src/orchestrator/graph/graph.ts`:
-   - add `"qa"` (and a gate, if any) to `NODE_NAMES`;
-   - `.addNode("qa", makeRoleNode("qa", END))`;
-   - change `nextNodeOnApprove: END` to `nextNodeOnApprove: "qa"` on `gate_tasks`;
-   - `addConditionalEdges("qa", route, DESTINATIONS)`.
-5. A new gate also needs a line in `pipelines/default.yaml` → `gates:`.
+   - add `"security"` (and a gate, if any) to `NODE_NAMES`;
+   - `.addNode("security", makeRoleNode("security", END))`;
+   - `addConditionalEdges("security", route, DESTINATIONS)`.
+5. `pick-task-node.ts`: `finishTaskLoop` returns `next: "security"` instead of `END`.
+6. A new gate also needs a line in `pipelines/default.yaml` → `gates:`.
 
-An output ending in `/` is treated as a folder of task files; any other output is one
-document. The CLI, runner, adapters and journal do not need to change.
+A document stage needs no new code beyond the graph: `makeRoleNode` builds it from the role
+file. A stage with its own checks (like the task stages) builds a `Stage` with its own
+`validate` and `finish` and hands it to `runStage`. The CLI, runner, adapters and journal do
+not need to change.
+
+---
+
+## 14. Testing without a subscription
+
+A real `factory run` spends many agent runs. To test the orchestrator itself, the
+end-to-end tests replace the agent CLI:
+
+- `FACTORY_CLAUDE_BIN` tells `ClaudeAdapter` which binary to start. The tests point it at
+  `tests/fake-agent/fake-claude.ts`, an executable script that accepts the same arguments
+  as `claude -p`.
+- The fake finds the role from the `# Role: …` line of `--append-system-prompt`, writes a
+  canned result into its working directory (filled templates, two tasks: a setup task and a
+  feature, a shell-script "test", the implementation, a review), and prints stream-json
+  events like claude does.
+- It logs every call to `$FAKE_CLAUDE_STATE/calls.jsonl` (role, folder, prompt, session id,
+  `--resume` or not), so a test can check what each agent was asked.
+- `FAKE_CLAUDE_SCENARIO` turns on misbehaviours, each happening once: `review-changes`
+  (the first review asks for changes), `developer-incomplete` (the first feature is not
+  implemented, so its test fails), `architect-rate-limit` (the Architect hits a limit).
+
+`tests/pipeline.test.ts` runs the real graph, runner, SQLite, git and worktrees with it:
+
+| Scenario | What it proves |
+|---|---|
+| happy path | the stages run in order, both tasks are merged, the worktree is removed |
+| `review-changes` | the reviewer's findings reach the **same** developer session (`--resume`, revision prompt) |
+| `developer-incomplete` | a failed `test` command comes back to the developer as a validation problem |
+| `architect-rate-limit` | the graph pauses with `rate_limit` and finishes after `continue` |
+
+The test pipeline sets `transient_retries: 0`, so a crashing fake fails the test at once
+instead of waiting through the backoff. The whole file runs in a few seconds.

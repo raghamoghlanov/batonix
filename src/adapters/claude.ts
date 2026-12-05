@@ -60,6 +60,7 @@ export class ClaudeAdapter implements AgentAdapter {
       "dontAsk",
       ...modelArgs(task),
       ...toolArgs(task),
+      ...(task.readableDirs ?? []).flatMap((dir) => ["--add-dir", dir]),
       // Claude lets us choose the session id up front, so resume never depends on parsing output.
       task.resume ? "--resume" : "--session-id",
       task.sessionId,

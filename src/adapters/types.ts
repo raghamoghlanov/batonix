@@ -22,6 +22,8 @@ export interface AgentTask {
   /** Session to create (resume=false) or continue (resume=true). */
   sessionId: string;
   resume: boolean;
+  /** Folders outside `cwd` the agent may read (e.g. the templates of a worktree's project). */
+  readableDirs?: string[];
   /** Raw CLI output is appended here for debugging. */
   logFile?: string;
 }

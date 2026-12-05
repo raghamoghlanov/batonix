@@ -1,16 +1,15 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Command } from "@langchain/langgraph";
 import { Command as Cli } from "commander";
 import { listAdapters } from "./adapters/registry.ts";
 import { workspaceDir } from "./config.ts";
 import { FactoryError } from "./orchestrator/errors.ts";
-import type { InterruptPayload, StageStatus } from "./orchestrator/graph/state.ts";
+import type { CurrentTask, InterruptPayload, StageStatus } from "./orchestrator/graph/state.ts";
 import { bold, dim, green, progress, red, yellow } from "./orchestrator/progress.ts";
-import { isRoleId, ROLE_IDS, type RoleId } from "./orchestrator/roles/role-ids.ts";
+import { isRoleId, ROLE_IDS, TASK_ROLE_IDS } from "./orchestrator/roles/role-ids.ts";
 import { drive, handleInterrupt, inspect } from "./runner.ts";
-import { Journal, type JournalEntry } from "./workspace/journal.ts";
+import { Journal, type JournalEntry, stageLogFile } from "./workspace/journal.ts";
 import { initProject, listProjects, type Project, resolveProject } from "./workspace/project.ts";
 
 // --- Commands -----------------------------------------------------------------
@@ -64,7 +63,7 @@ cli
 cli
   .command("logs")
   .description("what the agent did in a stage (from the raw CLI log)")
-  .argument("<stage>", "role id, e.g. business-analyst")
+  .argument("<stage>", "role id (business-analyst) or task stage (T-003/developer)")
   .argument("[project]", "project path or name")
   .option("-n, --lines <n>", "how many recent actions to show", "40")
   .action(showLogs);
@@ -149,6 +148,8 @@ async function abortPipeline(arg?: string) {
 interface GraphValues {
   stages?: Record<string, StageStatus>;
   gates?: Record<string, { decision: string; comment?: string }>;
+  tasks?: Record<string, "done">;
+  currentTask?: CurrentTask | null;
 }
 
 async function showStatus(arg?: string) {
@@ -166,6 +167,10 @@ async function showStatus(arg?: string) {
   for (const [gate, record] of Object.entries(values.gates ?? {})) {
     console.log(gateLine(gate, record));
   }
+
+  const tasks = tasksLine(values);
+
+  if (tasks) console.log(tasks);
 
   const whereStopped = whereStoppedLine(interrupt, snapshot.next, Object.keys(journal).length > 0);
 
@@ -191,6 +196,19 @@ function gateLine(gate: string, record: { decision: string; comment?: string }):
   const comment = record.comment ? dim(`  «${record.comment}»`) : "";
 
   return `${mark} gate ${gate.padEnd(13)} ${record.decision}${comment}`;
+}
+
+function tasksLine(values: GraphValues): string | undefined {
+  const done = Object.keys(values.tasks ?? {}).length;
+  const current = values.currentTask;
+
+  if (!done && !current) return undefined;
+
+  const working = current
+    ? `, working on ${current.id} ${current.title}  ${dim(current.worktree)}`
+    : "";
+
+  return `\n${bold("tasks")} ${done} merged${working}`;
 }
 
 function whereStoppedLine(
@@ -232,23 +250,34 @@ async function projectLine(project: Project): Promise<string> {
 // --- logs ---------------------------------------------------------------------
 
 function showLogs(stage: string, arg: string | undefined, opts: { lines: string }) {
-  const roleId = requireRoleId(stage);
+  requireStageKey(stage);
+
   const project = resolveProject(arg);
-  const file = logFile(project, roleId);
+  const file = logFile(project, stage);
   const lines = readLogRecords(file).flatMap(describeLogRecord);
 
   console.log(lines.slice(-Number(opts.lines)).join("\n"));
   console.log(dim(`\nfull log: ${file}`));
 }
 
-function requireRoleId(stage: string): RoleId {
-  if (isRoleId(stage)) return stage;
+/** A role id, or "T-003/developer" for a stage of the task loop. */
+function requireStageKey(stage: string): void {
+  if (isRoleId(stage) || isTaskStageKey(stage)) return;
 
-  throw new FactoryError("Fatal", `unknown role "${stage}". Roles: ${ROLE_IDS.join(", ")}`);
+  throw new FactoryError(
+    "Fatal",
+    `unknown stage "${stage}". Roles: ${ROLE_IDS.join(", ")}; task stages: T-003/${TASK_ROLE_IDS.join("|")}`,
+  );
 }
 
-function logFile(project: Project, roleId: RoleId): string {
-  const file = join(project.factoryDir, "runs", `${roleId}.jsonl`);
+function isTaskStageKey(stage: string): boolean {
+  const [task = "", role = ""] = stage.split("/");
+
+  return /^T-\d{3}$/.test(task) && (TASK_ROLE_IDS as readonly string[]).includes(role);
+}
+
+function logFile(project: Project, stage: string): string {
+  const file = stageLogFile(project, stage);
 
   if (!existsSync(file)) throw new FactoryError("Fatal", `no log: ${file}`);
 

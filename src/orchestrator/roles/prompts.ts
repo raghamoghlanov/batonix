@@ -1,36 +1,56 @@
-import type { RoleSpec } from "./roles.ts";
+/**
+ * What one stage run is about: the files to read, what to produce, the template
+ * to follow and any notes specific to this run (a task's branch, protected
+ * test files…). Document stages take it from the role file; task stages build
+ * it per task.
+ */
+export interface StageBrief {
+  inputs: string[];
+  outputs: string[];
+  /** Absolute path, so it works from a worktree too. */
+  templatePath?: string;
+  notes: string[];
+}
 
 /**
  * Layer 4: the concrete instruction for one run of a role. Layers 1–3 (AGENTS.md,
  * role file, template) are delivered separately.
  */
 export function taskPrompt(
-  role: RoleSpec,
+  title: string,
+  brief: StageBrief,
   opts: { feedback?: string; problems?: string[] },
 ): string {
   return [
-    `You are performing the "${role.title}" stage of an automated software factory.`,
-    "The working directory is the product repo root. Shared project rules are in AGENTS.md.",
+    `You are performing the "${title}" stage of an automated software factory.`,
+    "The working directory is the repo root. Shared project rules are in AGENTS.md.",
     "",
-    ...inputsSection(role),
-    ...outputsSection(role),
+    ...inputsSection(brief),
+    ...outputsSection(brief),
+    ...notesSection(brief),
     ...feedbackSection(opts.feedback),
     ...problemsSection(opts.problems),
-    "Work autonomously: there is no one to ask. Record anything unclear in the document (open questions section).",
-    "At the end reply briefly (up to 5 lines): what was done and which files were created.",
+    "Work autonomously: there is no one to ask. Write down anything unclear in your output.",
+    "At the end reply briefly (up to 5 lines): what was done and which files were changed.",
   ].join("\n");
 }
 
-function inputsSection(role: RoleSpec): string[] {
-  if (!role.inputs.length) return [];
+function inputsSection(brief: StageBrief): string[] {
+  if (!brief.inputs.length) return [];
 
-  return ["First read the input documents:", ...role.inputs.map((input) => `- ${input}`), ""];
+  return ["First read the input documents:", ...brief.inputs.map((input) => `- ${input}`), ""];
 }
 
-function outputsSection(role: RoleSpec): string[] {
-  if (!role.outputs.length) return [];
+function outputsSection(brief: StageBrief): string[] {
+  if (!brief.outputs.length) return [];
 
-  return ["Your output is:", ...role.outputs.map(describeOutput), ...templateLines(role), ""];
+  return ["Your output is:", ...brief.outputs.map(describeOutput), ...templateLines(brief), ""];
+}
+
+function notesSection(brief: StageBrief): string[] {
+  if (!brief.notes.length) return [];
+
+  return [...brief.notes, ""];
 }
 
 /** A path ending in "/" is a folder the role fills with one file per item. */
@@ -40,11 +60,11 @@ function describeOutput(output: string): string {
   return `- ${output}`;
 }
 
-function templateLines(role: RoleSpec): string[] {
-  if (!role.template) return [];
+function templateLines(brief: StageBrief): string[] {
+  if (!brief.templatePath) return [];
 
   return [
-    `Follow the template .factory/templates/${role.template} strictly in every file you write:`,
+    `Follow the template ${brief.templatePath} strictly in every file you write:`,
     'keep every "## …" heading verbatim and fill in every section.',
   ];
 }
@@ -82,6 +102,16 @@ export function qualityPrompt(problems: string[]): string {
   return [
     "Automatic validation of the result failed:",
     ...problems.map((p) => `- ${p}`),
-    "Fix the document so that all problems are gone. Do not change anything else unless necessary.",
+    "Fix your work so that all problems are gone. Do not change anything else unless necessary.",
+  ].join("\n");
+}
+
+/** For a finished session whose result came back: from a gate or from the reviewer. */
+export function revisionPrompt(feedback: string): string {
+  return [
+    "Your previous result was sent back for rework. The comment:",
+    `> ${feedback.replaceAll("\n", "\n> ")}`,
+    "Revise your work according to the comment. Do not change anything else unless necessary.",
+    "At the end reply briefly: what was changed.",
   ].join("\n");
 }

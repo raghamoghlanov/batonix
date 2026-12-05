@@ -20,9 +20,9 @@ changing `src/orchestrator/` or `src/runner.ts`.
 |---|---|
 | `src/cli.ts` | Entry point of the `factory` command |
 | `src/runner.ts` | Drives the graph and answers gates and pauses |
-| `src/orchestrator/` | `graph/` (graph, state), `nodes/` (role, gate, pause), `roles/` (role ids, loading, prompts), `artifacts/` (validation, task files, frontmatter), `errors.ts`, `progress.ts` |
+| `src/orchestrator/` | `graph/` (graph, state), `nodes/` (stage runner, document and task stages, task loop, gate, pause), `roles/` (role ids, loading, prompts), `artifacts/` (validation, task files, review reports, frontmatter), `errors.ts`, `progress.ts` |
 | `src/adapters/` | `AgentAdapter` interface and one file per agent CLI |
-| `src/workspace/` | Product repo, git helpers, stage journal |
+| `src/workspace/` | Product repo, git helpers, task worktrees, product commands (`factory.yaml`), stage journal |
 | `roles/` | One markdown file per role: frontmatter + agent instructions |
 | `templates/` | Artifact templates and the product-repo `AGENTS.md` |
 | `pipelines/default.yaml` | Workspace folder, limits, gates, per-role overrides |
@@ -37,6 +37,11 @@ npm test        # vitest
 
 Both must pass before you report a task as done. Node 24+ runs the `.ts` files directly;
 there is no build step.
+
+Do not check a change with a real `factory run`: it spends the owner's subscription. The
+end-to-end tests (`tests/pipeline.test.ts`) run the whole graph with a fake `claude`
+(`tests/fake-agent/fake-claude.ts`) instead. When you change how the graph, a stage or the
+task loop behaves, add or extend a scenario there.
 
 ## Language
 

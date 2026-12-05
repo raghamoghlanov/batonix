@@ -8,6 +8,8 @@ defaults:
   max_attempts: 3 # validation failures before a stage is "blocked"
   timeout_minutes: 30 # per agent run
   transient_retries: 3 # crashes / network errors before "blocked"
+  review_rounds: 3 # reviewer rejections of one task before it is "blocked"
+  command_timeout_minutes: 10 # per install / check / test command of the product
 
 # Per-role overrides of roles/<id>.md frontmatter (provider, model, limits).
 # Later, e.g.:  designer: { provider: gemini }
@@ -17,4 +19,4 @@ roles: {}
 gates:
   prd: true # after the Business Analyst: the PRD
   arch: true # after the Architect: UX spec, data model, architecture
-  tasks: false # after the Tech Lead: docs/tasks/
+  tasks: false # after the Tech Lead: docs/tasks/ (the task loop starts after it)

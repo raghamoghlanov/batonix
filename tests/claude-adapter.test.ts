@@ -120,6 +120,19 @@ describe("ClaudeAdapter.buildArgs", () => {
     ]);
   });
 
+  it("lets the agent read extra folders with --add-dir", () => {
+    const args = new ClaudeAdapter().buildArgs({
+      ...task,
+      readableDirs: ["/p/.factory/templates"],
+      resume: false,
+    });
+
+    expect(args.slice(args.indexOf("--add-dir"), args.indexOf("--add-dir") + 2)).toEqual([
+      "--add-dir",
+      "/p/.factory/templates",
+    ]);
+  });
+
   it("exposes only the role's tools, without permission patterns", () => {
     const args = new ClaudeAdapter().buildArgs({
       ...task,

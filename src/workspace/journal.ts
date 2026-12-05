@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactoryErrorInfo } from "../orchestrator/errors.ts";
-import type { RoleId } from "../orchestrator/roles/role-ids.ts";
 import type { Project } from "./project.ts";
 
 /**
@@ -10,6 +9,9 @@ import type { Project } from "./project.ts";
  * stage: which agent session is running, where git was before it started and
  * how many attempts were used. A re-run of the node reads it and continues the
  * same session instead of starting over.
+ *
+ * Entries are keyed by stage: a role id for the document stages, or
+ * "<task id>/<role id>" inside the task loop ("T-003/developer").
  */
 export interface JournalEntry {
   status: "running" | "done";
@@ -41,7 +43,7 @@ export class Journal {
       : {};
   }
 
-  get(stage: RoleId): JournalEntry | undefined {
+  get(stage: string): JournalEntry | undefined {
     return this.read()[stage];
   }
 
@@ -49,7 +51,7 @@ export class Journal {
     return this.read();
   }
 
-  set(stage: RoleId, entry: Omit<JournalEntry, "updatedAt">): JournalEntry {
+  set(stage: string, entry: Omit<JournalEntry, "updatedAt">): JournalEntry {
     const data = this.read();
     const full = { ...entry, updatedAt: new Date().toISOString() };
 
@@ -59,11 +61,16 @@ export class Journal {
     return full;
   }
 
-  update(stage: RoleId, patch: Partial<JournalEntry>): JournalEntry {
+  update(stage: string, patch: Partial<JournalEntry>): JournalEntry {
     const current = this.get(stage);
 
     if (!current) throw new Error(`journal: no entry for ${stage}`);
 
     return this.set(stage, { ...current, ...patch });
   }
+}
+
+/** The raw agent log of a stage: .factory/runs/<key>.jsonl, with "/" turned into "-". */
+export function stageLogFile(project: Project, stage: string): string {
+  return join(project.factoryDir, "runs", `${stage.replaceAll("/", "-")}.jsonl`);
 }

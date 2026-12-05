@@ -2,14 +2,23 @@ import { END, START, StateGraph } from "@langchain/langgraph";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
 import type { Project } from "../../workspace/project.ts";
 import { makeGateNode } from "../nodes/gate-node.ts";
+import { mergeTaskNode } from "../nodes/merge-task-node.ts";
 import { pauseNode } from "../nodes/pause-node.ts";
+import { pickTaskNode } from "../nodes/pick-task-node.ts";
 import { makeRoleNode } from "../nodes/role-node.ts";
+import { makeTaskRoleNode } from "../nodes/task-role-nodes.ts";
 import { FactoryState, type FactoryStateT } from "./state.ts";
 
 /**
  * The factory pipeline as a LangGraph state machine:
  *
- *   BA → GATE prd → Designer → Data Analyst → Architect → GATE arch → Tech Lead → GATE tasks → end
+ *   BA → GATE prd → Designer → Data Analyst → Architect → GATE arch → Tech Lead → GATE tasks
+ *      → QA Lead (test plan) → task loop → end
+ *
+ * Task loop, one task at a time, each in its own worktree:
+ *
+ *   pick_task → [QA, features only] → Developer → Reviewer → merge_task → pick_task
+ *                                         ↑______________| changes requested
  *
  * Every node sets `next`; one router sends the graph there, or to the pause
  * node when a stage needs a human (rate limit, login, blocked).
@@ -23,6 +32,12 @@ const NODE_NAMES = [
   "gate_arch",
   "tech-lead",
   "gate_tasks",
+  "qa-lead",
+  "pick_task",
+  "qa",
+  "developer",
+  "reviewer",
+  "merge_task",
   "await_human",
 ] as const;
 
@@ -66,9 +81,15 @@ export function buildGraph() {
         id: "tasks",
         stage: "tech-lead",
         artifacts: ["docs/tasks/"],
-        nextNodeOnApprove: END,
+        nextNodeOnApprove: "qa-lead",
       }),
     )
+    .addNode("qa-lead", makeRoleNode("qa-lead", "pick_task"))
+    .addNode("pick_task", pickTaskNode)
+    .addNode("qa", makeTaskRoleNode("qa"))
+    .addNode("developer", makeTaskRoleNode("developer"))
+    .addNode("reviewer", makeTaskRoleNode("reviewer"))
+    .addNode("merge_task", mergeTaskNode)
     .addNode("await_human", pauseNode)
     .addEdge(START, "business-analyst")
     .addConditionalEdges("business-analyst", route, DESTINATIONS)
@@ -79,6 +100,12 @@ export function buildGraph() {
     .addConditionalEdges("gate_arch", route, DESTINATIONS)
     .addConditionalEdges("tech-lead", route, DESTINATIONS)
     .addConditionalEdges("gate_tasks", route, DESTINATIONS)
+    .addConditionalEdges("qa-lead", route, DESTINATIONS)
+    .addConditionalEdges("pick_task", route, DESTINATIONS)
+    .addConditionalEdges("qa", route, DESTINATIONS)
+    .addConditionalEdges("developer", route, DESTINATIONS)
+    .addConditionalEdges("reviewer", route, DESTINATIONS)
+    .addConditionalEdges("merge_task", route, DESTINATIONS)
     .addConditionalEdges("await_human", route, DESTINATIONS);
 }
 

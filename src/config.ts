@@ -22,8 +22,16 @@ const PipelineConfig = z.object({
       max_attempts: z.number().int().positive().default(3),
       timeout_minutes: z.number().positive().default(30),
       transient_retries: z.number().int().nonnegative().default(3),
+      review_rounds: z.number().int().positive().default(3),
+      command_timeout_minutes: z.number().positive().default(10),
     })
-    .default({ max_attempts: 3, timeout_minutes: 30, transient_retries: 3 }),
+    .default({
+      max_attempts: 3,
+      timeout_minutes: 30,
+      transient_retries: 3,
+      review_rounds: 3,
+      command_timeout_minutes: 10,
+    }),
   roles: z.partialRecord(z.enum(ROLE_IDS), RoleOverride).default({}),
   gates: z.record(z.string(), z.boolean()).default({}),
 });

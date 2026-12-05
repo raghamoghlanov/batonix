@@ -32,9 +32,14 @@ developer agents can implement one by one, each in its own branch, with tests.
 
 ## Rules
 
-- Small tasks: one coherent change a developer can finish and test in one sitting.
-- T-001 sets up the project skeleton from the architecture's repository layout and
-  tech stack, including the test runner and Biome.
+- At most 15 tasks for the MVP. Prefer vertical slices: one task delivers a whole
+  feature (data, logic and screen) that a test can prove, rather than one layer of it.
+- Each task is one coherent change a developer can finish and test in one sitting.
+- T-001 (type `setup`) sets up the project skeleton from the architecture's repository
+  layout and tech stack, including the test runner, Biome and the file `factory.yaml`
+  with the shell commands `install`, `check` and `test`. Every later task depends on it.
+- Use type `feature` for tasks with acceptance criteria a test can prove: QA writes
+  failing tests for them first. Use `setup` and `chore` only for work with nothing to test.
 - Dependencies must not form a cycle, and every id in `depends_on` must exist.
 - Every user story from the PRD is covered by at least one task.
 - Follow the architecture: do not change the stack or the layout.

@@ -13,11 +13,20 @@ They communicate only through files in the repository.
 - The `.factory/` folder belongs to the orchestrator: you may read it (templates are in
   `.factory/templates/`), but must not change it.
 
+## Code
+
+- `factory.yaml` in the repo root names the shell commands the orchestrator runs:
+  `install` (optional), `check` (lint and type checks) and `test` (all tests, once, no
+  watch mode). A task is done only when they all succeed.
+- Each task is built on its own branch (`task/T-NNN`) in its own git worktree, then
+  reviewed and merged.
+- Tests for a task are written by QA before the implementation. Developers must not
+  change them: the orchestrator rejects a change to them.
+
 ## Code (JS/TS)
 
 - Linting and formatting: Biome only (`biome check --write`). No ESLint or Prettier.
 - TypeScript in strict mode.
-- Tests in `tests/` are written by QA; developers do not change them.
 
 ## Git
 

@@ -30,6 +30,13 @@ export function missingTemplateSections(text: string, template: string): string[
   return headings(template).flatMap((heading) => sectionProblems(heading, sections));
 }
 
+/** The text under a `## ` heading, without template hints; undefined when there is no such heading. */
+export function sectionText(markdown: string, heading: string): string | undefined {
+  const body = splitSections(markdown).get(normalize(heading));
+
+  return body === undefined ? undefined : withoutHints(body).trim();
+}
+
 function sectionProblems(heading: string, sections: Map<string, string>): string[] {
   const body = sections.get(normalize(heading));
 

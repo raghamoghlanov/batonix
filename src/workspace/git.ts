@@ -56,3 +56,43 @@ export function resetTo(dir: string, sha: string): void {
   git(dir, ["reset", "-q", "--hard", sha]);
   git(dir, ["clean", "-q", "-fd"]);
 }
+
+export function currentBranch(dir: string): string {
+  return git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+}
+
+export function branchExists(dir: string, branch: string): boolean {
+  return succeeds(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+}
+
+/** True when every commit of `branch` is already in `into`. */
+export function isMerged(dir: string, branch: string, into: string): boolean {
+  return succeeds(dir, ["merge-base", "--is-ancestor", branch, into]);
+}
+
+/** Files changed since `sha`: committed, uncommitted and new untracked files. */
+export function changedSince(dir: string, sha: string): string[] {
+  const tracked = git(dir, ["diff", "--name-only", sha]);
+  const untracked = git(dir, ["ls-files", "--others", "--exclude-standard"]);
+
+  return [...new Set(lines(`${tracked}\n${untracked}`))];
+}
+
+/** Files that differ between two commits. */
+export function changedBetween(dir: string, from: string, to: string): string[] {
+  return lines(git(dir, ["diff", "--name-only", from, to]));
+}
+
+function succeeds(dir: string, args: string[]): boolean {
+  try {
+    git(dir, args);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function lines(text: string): string[] {
+  return text.split("\n").filter((line) => line.trim());
+}

@@ -1,0 +1,151 @@
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Command } from "@langchain/langgraph";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * End-to-end runs of the whole graph with tests/fake-agent/fake-claude.ts in
+ * place of the claude CLI: real LangGraph, SQLite, git and worktrees, no
+ * subscription. The adapter and the pipeline config are read once on import,
+ * so the environment is set up before the factory modules are loaded.
+ */
+const root = mkdtempSync(join(tmpdir(), "factory-e2e-"));
+const workspace = join(root, "ws");
+const pipeline = join(root, "pipeline.yaml");
+
+// No transient retries: a crashing fake agent fails the test at once instead of backing off.
+writeFileSync(
+  pipeline,
+  `workspace: ${workspace}\ndefaults: { transient_retries: 0 }\ngates: { prd: false, arch: false, tasks: false }\n`,
+);
+process.env.FACTORY_PIPELINE = pipeline;
+process.env.FACTORY_CLAUDE_BIN = join(import.meta.dirname, "fake-agent", "fake-claude.ts");
+
+const { drive, inspect } = await import("../src/runner.ts");
+const { initProject } = await import("../src/workspace/project.ts");
+
+interface FakeCall {
+  role: string;
+  cwd: string;
+  prompt: string;
+  sessionId: string;
+  resume: boolean;
+}
+
+let stateDir = "";
+
+beforeEach(() => {
+  stateDir = mkdtempSync(join(root, "fake-state-"));
+  process.env.FAKE_CLAUDE_STATE = stateDir;
+  process.env.FAKE_CLAUDE_SCENARIO = "";
+  vi.spyOn(console, "log").mockImplementation(() => {});
+});
+
+function newProject(name: string) {
+  const idea = join(root, `${name}.md`);
+
+  writeFileSync(idea, "# Idea: Greeter\n\nA tool that says hello.\n");
+
+  return initProject(idea, { name, workspace });
+}
+
+function fakeCalls(): FakeCall[] {
+  return readFileSync(join(stateDir, "calls.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as FakeCall);
+}
+
+function callsOf(role: string, task?: string): FakeCall[] {
+  return fakeCalls().filter((call) => call.role === role && (!task || call.cwd.endsWith(task)));
+}
+
+async function stateOf(project: ReturnType<typeof newProject>) {
+  const { snapshot, interrupt } = await inspect(project);
+
+  return { values: snapshot.values as Record<string, unknown>, interrupt, next: snapshot.next };
+}
+
+describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
+  it("goes from the idea to two merged tasks", async () => {
+    const project = newProject("happy");
+
+    await drive(project, { projectDir: project.dir });
+
+    const { values, next } = await stateOf(project);
+
+    expect(next).toEqual([]);
+    expect(values.tasks).toEqual({ "T-001": "done", "T-002": "done" });
+    expect(values.currentTask).toBe(null);
+
+    expect(fakeCalls().map((call) => call.role)).toEqual([
+      "Business Analyst",
+      "Designer",
+      "Data Analyst",
+      "Architect",
+      "Tech Lead",
+      "QA Lead",
+      "Developer",
+      "Reviewer",
+      "QA Engineer",
+      "Developer",
+      "Reviewer",
+    ]);
+
+    for (const file of ["factory.yaml", "src/T-002.txt", "tests/T-002.test.sh"]) {
+      expect(existsSync(join(project.dir, file))).toBe(true);
+    }
+
+    expect(existsSync(join(project.dir, "docs/reports/review-T-002.md"))).toBe(true);
+    expect(existsSync(`${project.dir}.worktrees/T-002`)).toBe(false);
+  });
+
+  it("sends the task back to the same developer session when the reviewer asks for changes", async () => {
+    process.env.FAKE_CLAUDE_SCENARIO = "review-changes";
+
+    const project = newProject("review");
+
+    await drive(project, { projectDir: project.dir });
+
+    const [first, second] = callsOf("Developer", "T-001");
+
+    expect(callsOf("Developer", "T-001")).toHaveLength(2);
+    expect(second?.resume).toBe(true);
+    expect(second?.sessionId).toBe(first?.sessionId);
+    expect(second?.prompt).toContain("say hello more politely");
+    expect((await stateOf(project)).values.tasks).toEqual({ "T-001": "done", "T-002": "done" });
+  });
+
+  it("retries the developer with the failed test output", async () => {
+    process.env.FAKE_CLAUDE_SCENARIO = "developer-incomplete";
+
+    const project = newProject("incomplete");
+
+    await drive(project, { projectDir: project.dir });
+
+    const [, retry] = callsOf("Developer", "T-002");
+
+    expect(retry?.resume).toBe(true);
+    expect(retry?.prompt).toContain("Automatic validation");
+    expect(retry?.prompt).toContain("`test`");
+    expect((await stateOf(project)).values.tasks).toEqual({ "T-001": "done", "T-002": "done" });
+  });
+
+  it("pauses on a subscription limit and continues after resume", async () => {
+    process.env.FAKE_CLAUDE_SCENARIO = "architect-rate-limit";
+
+    const project = newProject("limit");
+
+    await drive(project, { projectDir: project.dir });
+
+    const paused = await stateOf(project);
+
+    expect(paused.interrupt).toMatchObject({ kind: "rate_limit", stage: "architect" });
+
+    await drive(project, new Command({ resume: { action: "continue" } }));
+
+    expect((await stateOf(project)).values.tasks).toEqual({ "T-001": "done", "T-002": "done" });
+    expect(callsOf("Architect")).toHaveLength(2);
+  });
+});
