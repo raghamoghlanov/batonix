@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { ProviderId } from "../adapters/types.ts";
 import { FACTORY_ROOT, loadPipelineConfig } from "../config.ts";
 import { FactoryError } from "./errors.ts";
+import { splitFrontmatter } from "./frontmatter.ts";
 import { ROLE_IDS, type RoleId } from "./role-ids.ts";
 
 /**
@@ -43,7 +44,7 @@ export interface RoleSpec {
 
 export function loadRole(id: RoleId): RoleSpec {
   const file = join(FACTORY_ROOT, "roles", `${id}.md`);
-  const { frontmatter, body } = splitFrontmatter(file, readRoleFile(file));
+  const { frontmatter, body } = requireFrontmatter(file, readRoleFile(file));
   const fm = parseFrontmatter(file, frontmatter);
 
   if (fm.id !== id) {
@@ -61,12 +62,12 @@ function readRoleFile(file: string): string {
   }
 }
 
-function splitFrontmatter(file: string, raw: string): { frontmatter: string; body: string } {
-  const match = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+function requireFrontmatter(file: string, raw: string): { frontmatter: string; body: string } {
+  const parts = splitFrontmatter(raw);
 
-  if (!match) throw new FactoryError("Fatal", `${file} has no YAML frontmatter`);
+  if (!parts) throw new FactoryError("Fatal", `${file} has no YAML frontmatter`);
 
-  return { frontmatter: match[1] ?? "", body: (match[2] ?? "").trim() };
+  return parts;
 }
 
 function parseFrontmatter(file: string, yaml: string): RoleFrontmatter {

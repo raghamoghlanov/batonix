@@ -1,6 +1,7 @@
 # AI Software Factory
 
-Idea → PRD → (next: architecture → tasks → tests → code → review → security).
+Idea → PRD → UX spec → data model → architecture → tasks
+(next: tests → code → review → security).
 Each role is performed by an off-the-shelf agent CLI on a **subscription** (currently Claude Code),
 with no API keys. Orchestration is a LangGraph graph; state lives in SQLite (SqliteSaver).
 
@@ -27,6 +28,18 @@ factory logs business-analyst habit-tracker  # what the agent did
 
 In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]pprove [e]dit [r]eject [q]uit`.
 
+## Pipeline
+
+| Stage | Role | Output | Gate after it |
+|---|---|---|---|
+| 1 | Business Analyst | `docs/01-prd.md` | `prd` (on) |
+| 2 | Designer | `docs/02-ux-spec.md` | |
+| 3 | Data Analyst | `docs/03-data-model.md` | |
+| 4 | Architect | `docs/04-architecture.md` | `arch` (on): reviews stages 2–4 |
+| 5 | Tech Lead | `docs/tasks/T-NNN.md` with dependencies | `tasks` (off) |
+
+Gates are switched on and off in `pipelines/default.yaml`.
+
 ## How it works
 
 Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -34,7 +47,7 @@ Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARC
 | Where | What |
 |---|---|
 | `roles/<id>.md` | role: frontmatter (provider, model, tools, inputs/outputs, template) + agent instructions |
-| `templates/` | artifact templates (`prd.md`) and shared agent rules (`AGENTS.md`) |
+| `templates/` | artifact templates (`prd`, `ux-spec`, `data-model`, `architecture`, `task`) and shared agent rules (`AGENTS.md`) |
 | `pipelines/default.yaml` | workspace folder, limits, gates, per-role provider/model overrides |
 | `src/orchestrator/graph.ts` | stage order (the LangGraph graph) |
 | `src/orchestrator/*-node.ts` | `role-node.ts` (runs the agent, validation, retries, resume), `gate-node.ts`, `pause-node.ts` |

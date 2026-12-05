@@ -2,6 +2,7 @@ import { interrupt } from "@langchain/langgraph";
 import { gateEnabled } from "../config.ts";
 import { commitAll } from "../workspace/git.ts";
 import { projectAt } from "../workspace/project.ts";
+import type { NextNode } from "./graph.ts";
 import type { RoleId } from "./role-ids.ts";
 import type { FactoryStateT, FactoryUpdate, GateAnswer, GatePayload } from "./state.ts";
 
@@ -10,7 +11,7 @@ export interface Gate {
   /** The stage whose output is reviewed; a rejection sends the graph back to it. */
   stage: RoleId;
   artifacts: string[];
-  nextNodeOnApprove: string;
+  nextNodeOnApprove: NextNode;
 }
 
 /** Human-in-the-loop checkpoint: the graph stops until `factory approve|reject`. */

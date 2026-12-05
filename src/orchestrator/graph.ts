@@ -7,21 +7,31 @@ import { makeRoleNode } from "./role-node.ts";
 import { FactoryState, type FactoryStateT } from "./state.ts";
 
 /**
- * The factory pipeline as a LangGraph state machine.
+ * The factory pipeline as a LangGraph state machine:
  *
- * Step 1 (walking skeleton): idea → BA → GATE prd → end.
- * Later steps add Designer ‖ Data Analyst → Architect → GATE arch → Tech Lead → …
- * by adding nodes here; roles, adapters and the CLI stay the same.
+ *   BA → GATE prd → Designer → Data Analyst → Architect → GATE arch → Tech Lead → GATE tasks → end
  *
  * Every node sets `next`; one router sends the graph there, or to the pause
  * node when a stage needs a human (rate limit, login, blocked).
  */
-const DESTINATIONS: ("business-analyst" | "gate_prd" | "await_human" | typeof END)[] = [
+const NODE_NAMES = [
   "business-analyst",
   "gate_prd",
+  "designer",
+  "data-analyst",
+  "architect",
+  "gate_arch",
+  "tech-lead",
+  "gate_tasks",
   "await_human",
-  END,
-];
+] as const;
+
+export type NodeName = (typeof NODE_NAMES)[number];
+
+/** Where a node may send the graph next. */
+export type NextNode = NodeName | typeof END;
+
+const DESTINATIONS: NextNode[] = [...NODE_NAMES, END];
 
 const route = (state: FactoryStateT): string => (state.pause ? "await_human" : state.next || END);
 
@@ -34,6 +44,28 @@ export function buildGraph() {
         id: "prd",
         stage: "business-analyst",
         artifacts: ["docs/01-prd.md"],
+        nextNodeOnApprove: "designer",
+      }),
+    )
+    .addNode("designer", makeRoleNode("designer", "data-analyst"))
+    .addNode("data-analyst", makeRoleNode("data-analyst", "architect"))
+    .addNode("architect", makeRoleNode("architect", "gate_arch"))
+    .addNode(
+      "gate_arch",
+      makeGateNode({
+        id: "arch",
+        stage: "architect",
+        artifacts: ["docs/02-ux-spec.md", "docs/03-data-model.md", "docs/04-architecture.md"],
+        nextNodeOnApprove: "tech-lead",
+      }),
+    )
+    .addNode("tech-lead", makeRoleNode("tech-lead", "gate_tasks"))
+    .addNode(
+      "gate_tasks",
+      makeGateNode({
+        id: "tasks",
+        stage: "tech-lead",
+        artifacts: ["docs/tasks/"],
         nextNodeOnApprove: END,
       }),
     )
@@ -41,6 +73,12 @@ export function buildGraph() {
     .addEdge(START, "business-analyst")
     .addConditionalEdges("business-analyst", route, DESTINATIONS)
     .addConditionalEdges("gate_prd", route, DESTINATIONS)
+    .addConditionalEdges("designer", route, DESTINATIONS)
+    .addConditionalEdges("data-analyst", route, DESTINATIONS)
+    .addConditionalEdges("architect", route, DESTINATIONS)
+    .addConditionalEdges("gate_arch", route, DESTINATIONS)
+    .addConditionalEdges("tech-lead", route, DESTINATIONS)
+    .addConditionalEdges("gate_tasks", route, DESTINATIONS)
     .addConditionalEdges("await_human", route, DESTINATIONS);
 }
 

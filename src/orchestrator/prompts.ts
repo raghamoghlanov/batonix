@@ -8,52 +8,66 @@ export function taskPrompt(
   role: RoleSpec,
   opts: { feedback?: string; problems?: string[] },
 ): string {
-  const lines = [
+  return [
     `You are performing the "${role.title}" stage of an automated software factory.`,
     "The working directory is the product repo root. Shared project rules are in AGENTS.md.",
     "",
-  ];
-
-  if (role.inputs.length) {
-    lines.push("First read the input documents:", ...role.inputs.map((i) => `- ${i}`), "");
-  }
-
-  if (role.outputs.length) {
-    lines.push("Your output is these files:", ...role.outputs.map((o) => `- ${o}`));
-
-    if (role.template) {
-      lines.push(
-        `Follow the template .factory/templates/${role.template} strictly:`,
-        'keep every "## …" heading verbatim and fill in every section.',
-      );
-    }
-
-    lines.push("");
-  }
-
-  if (opts.feedback) {
-    lines.push(
-      "IMPORTANT: the customer sent the previous version back for rework. Their comment:",
-      `> ${opts.feedback.replaceAll("\n", "\n> ")}`,
-      "Read the current version of the document and revise it according to the comment.",
-      "",
-    );
-  }
-
-  if (opts.problems?.length) {
-    lines.push(
-      "The previous attempt failed automatic validation:",
-      ...opts.problems.map((p) => `- ${p}`),
-      "",
-    );
-  }
-
-  lines.push(
+    ...inputsSection(role),
+    ...outputsSection(role),
+    ...feedbackSection(opts.feedback),
+    ...problemsSection(opts.problems),
     "Work autonomously: there is no one to ask. Record anything unclear in the document (open questions section).",
     "At the end reply briefly (up to 5 lines): what was done and which files were created.",
-  );
+  ].join("\n");
+}
 
-  return lines.join("\n");
+function inputsSection(role: RoleSpec): string[] {
+  if (!role.inputs.length) return [];
+
+  return ["First read the input documents:", ...role.inputs.map((input) => `- ${input}`), ""];
+}
+
+function outputsSection(role: RoleSpec): string[] {
+  if (!role.outputs.length) return [];
+
+  return ["Your output is:", ...role.outputs.map(describeOutput), ...templateLines(role), ""];
+}
+
+/** A path ending in "/" is a folder the role fills with one file per item. */
+function describeOutput(output: string): string {
+  if (output.endsWith("/")) return `- the folder ${output}: one file per item`;
+
+  return `- ${output}`;
+}
+
+function templateLines(role: RoleSpec): string[] {
+  if (!role.template) return [];
+
+  return [
+    `Follow the template .factory/templates/${role.template} strictly in every file you write:`,
+    'keep every "## …" heading verbatim and fill in every section.',
+  ];
+}
+
+function feedbackSection(feedback: string | undefined): string[] {
+  if (!feedback) return [];
+
+  return [
+    "IMPORTANT: the customer sent the previous version back for rework. Their comment:",
+    `> ${feedback.replaceAll("\n", "\n> ")}`,
+    "Read the current version of your output and revise it according to the comment.",
+    "",
+  ];
+}
+
+function problemsSection(problems: string[] | undefined): string[] {
+  if (!problems?.length) return [];
+
+  return [
+    "The previous attempt failed automatic validation:",
+    ...problems.map((problem) => `- ${problem}`),
+    "",
+  ];
 }
 
 export function interruptedPrompt(): string {

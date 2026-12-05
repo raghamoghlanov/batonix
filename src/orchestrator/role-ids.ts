@@ -3,7 +3,13 @@
  * (tests/roles.test.ts checks both directions), so adding a role means
  * adding the file and its id here.
  */
-export const ROLE_IDS = ["business-analyst"] as const;
+export const ROLE_IDS = [
+  "business-analyst",
+  "designer",
+  "data-analyst",
+  "architect",
+  "tech-lead",
+] as const;
 
 export type RoleId = (typeof ROLE_IDS)[number];
 

@@ -1,8 +1,15 @@
-# How the factory works (state: step 1)
+# How the factory works (state: step 2)
 
-This document describes how the code works **today**: idea → the Business Analyst writes a
-PRD → a human approves it or sends it back for rework → end. Everything else (Architect,
-Tech Lead, developers…) will be added in the same places described below.
+This document describes how the code works **today**:
+
+```
+idea → Business Analyst (PRD) → GATE prd
+     → Designer (UX spec) → Data Analyst (data model) → Architect (architecture) → GATE arch
+     → Tech Lead (task files with dependencies) → GATE tasks (off by default) → end
+```
+
+At each gate a human approves the result or sends it back for rework. QA, developers,
+review and security will be added in the same places described below.
 
 Contents:
 
@@ -79,6 +86,8 @@ three things do not mix.
 | `src/orchestrator/roles.ts` | Loads `roles/<id>.md`: frontmatter + instruction text. |
 | `src/orchestrator/prompts.ts` | Builds the task text for each agent run. |
 | `src/orchestrator/validate.ts` | Checks that an agent's document matches its template. |
+| `src/orchestrator/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
+| `src/orchestrator/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
 | `src/orchestrator/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `FactoryError`. |
 | `src/orchestrator/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻). |
 | `src/adapters/types.ts` | The shared `AgentAdapter` interface every provider implements. |
@@ -105,6 +114,10 @@ graph TD
   rolenode --> roles[orchestrator/roles.ts]
   rolenode --> prompts[orchestrator/prompts.ts]
   rolenode --> validate[orchestrator/validate.ts]
+  rolenode --> tasks[orchestrator/tasks.ts]
+  tasks --> validate
+  tasks --> frontmatter[orchestrator/frontmatter.ts]
+  roles --> frontmatter
   rolenode --> progress[orchestrator/progress.ts]
   rolenode --> registry
   rolenode --> journal
@@ -223,21 +236,42 @@ things that are safe to repeat (in our case, building the `payload`).
 ```mermaid
 graph LR
   START((START)) --> BA[business-analyst]
-  BA -- "next = gate_prd" --> GATE[gate_prd]
-  BA -- "pause != null" --> WAIT[await_human]
-  GATE -- "approve: next = END" --> END((END))
-  GATE -- "reject: next = business-analyst" --> BA
-  WAIT -- "next = stage" --> BA
-  WAIT -- "abort" --> END
+  BA --> GP[gate_prd]
+  GP -- approve --> DS[designer]
+  GP -- reject --> BA
+  DS --> DA[data-analyst]
+  DA --> AR[architect]
+  AR --> GA[gate_arch]
+  GA -- approve --> TL[tech-lead]
+  GA -- reject --> AR
+  TL --> GT[gate_tasks]
+  GT -- approve --> END((END))
+  GT -- reject --> TL
+  ANY["any role node"] -. "pause != null" .-> WAIT[await_human]
+  WAIT -. "next = that stage" .-> ANY
+  WAIT -- abort --> END
 ```
 
-Three nodes:
+The nodes:
 
 | Node | Created by | What it does |
 |---|---|---|
-| `business-analyst` | `makeRoleNode("business-analyst", "gate_prd")` | Runs the BA agent, validates the PRD, commits. On success says "next: `gate_prd`". |
-| `gate_prd` | `makeGateNode({ id: "prd", stage: "business-analyst", … })` | Stops the graph and waits for approve/reject. |
+| `business-analyst` | `makeRoleNode("business-analyst", "gate_prd")` | Writes the PRD (`docs/01-prd.md`). |
+| `gate_prd` | `makeGateNode({ id: "prd", stage: "business-analyst", nextNodeOnApprove: "designer" })` | Stops the graph and waits for approve/reject of the PRD. |
+| `designer` | `makeRoleNode("designer", "data-analyst")` | Writes the UX spec (`docs/02-ux-spec.md`). |
+| `data-analyst` | `makeRoleNode("data-analyst", "architect")` | Writes the data model (`docs/03-data-model.md`). |
+| `architect` | `makeRoleNode("architect", "gate_arch")` | Writes the architecture (`docs/04-architecture.md`). |
+| `gate_arch` | `makeGateNode({ id: "arch", stage: "architect", nextNodeOnApprove: "tech-lead" })` | Shows the UX spec, data model and architecture together. A rejection goes back to the Architect only. |
+| `tech-lead` | `makeRoleNode("tech-lead", "gate_tasks")` | Writes one file per task in `docs/tasks/`. |
+| `gate_tasks` | `makeGateNode({ id: "tasks", stage: "tech-lead", nextNodeOnApprove: END })` | Review of the task list. Off by default (`gates: { tasks: false }`). |
 | `await_human` | `pauseNode` | The shared stop when a stage needs a human: subscription limit, login needed, stage blocked. |
+
+Designer and Data Analyst run one after another, not in parallel: the data model is built
+from the screens and flows of the UX spec.
+
+`NODE_NAMES` is the `as const` list of all node names. `NodeName` is "one of them" and
+`NextNode` is `NodeName | END`: the type of `nextNodeOnSuccess` and `nextNodeOnApprove`,
+so a typo in a node name is a compile error.
 
 ### How the next node is chosen
 
@@ -255,7 +289,7 @@ const route = (state) => (state.pause ? "await_human" : state.next || END);
 This keeps the transition logic next to the node logic (in the `*-node.ts` files), and `graph.ts` stays
 a short list of which nodes exist.
 
-`DESTINATIONS` lists every name `route` can return. LangGraph needs it to know all possible
+`DESTINATIONS` (`[...NODE_NAMES, END]`) lists every name `route` can return. LangGraph needs it to know all possible
 transitions in advance.
 
 ### Why the edges come after the nodes
@@ -353,7 +387,7 @@ The steps, in the order the file defines them:
 | `runAgentOnce` | Builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: `session` → `markSessionStarted`, `tool` → printed, `done` / `error` → remembered. |
 | `promptFor` | A new session gets `taskPrompt` (full task); a resumed one gets `qualityPrompt` or `interruptedPrompt`. |
 | `reactToError` | A flat list of reactions, see below. Returns `stop(update)` or `retry(run)`. |
-| `validateOutputs` | `validateArtifact` for every output file. |
+| `validateOutputs` | `validateOutput` for every output: an output ending in `/` is a folder of task files (`validateTaskFolder`), anything else is one document (`validateArtifact`). |
 | `retryWithProblems` | Attempt + 1, mode `quality`, the problems go into the next prompt. |
 | `completeStage` | git commit as `factory/<role>`, journal `done`, returns `{ stages: done, next: nextNodeOnSuccess }`. |
 
@@ -381,10 +415,10 @@ returns `pause: {...}` (built by `pauseStage`), and the router sends the graph t
 3. After resume (the node runs again and `interrupt()` returns the answer):
    - `commitCustomerEdits` commits whatever the human edited by hand as
      `gate(prd): customer edits`;
-   - `approve` → `next = nextNodeOnApprove` (currently `END`);
-   - `reject` → stores the comment in `feedback["business-analyst"]` and sets
-     `next = "business-analyst"`: the graph goes back to the BA, who gets the comment in its
-     task.
+   - `approve` → `next = nextNodeOnApprove` (`designer`, `tech-lead` or `END`);
+   - `reject` → stores the comment in `feedback[gate.stage]` and sets `next = gate.stage`:
+     the graph goes back to that stage (for `gate_prd` the BA, for `gate_arch` the
+     Architect), which gets the comment in its task.
 
 ### pause-node.ts: the pause node (`pauseNode`)
 
@@ -416,12 +450,14 @@ template: prd.md
   the file name.
 - Overrides from `pipelines/default.yaml` → `roles:` are applied on top (for example a
   different model).
+- The frontmatter is cut off with `splitFrontmatter` from `frontmatter.ts`.
 - The text after the frontmatter becomes `instructions`, which the agent receives as an
   addition to its system prompt (`--append-system-prompt`).
 
 ### role-ids.ts
 
-`ROLE_IDS` is the list of all roles; `RoleId` is the type "one of them". The test
+`ROLE_IDS` is the list of all roles (`business-analyst`, `designer`, `data-analyst`,
+`architect`, `tech-lead`); `RoleId` is the type "one of them". The test
 `tests/roles.test.ts` checks that the list matches the files in `roles/`.
 
 ### prompts.ts
@@ -432,14 +468,16 @@ An agent gets its instructions from **four layers**:
 |---|---|---|
 | 1. Shared project rules | `AGENTS.md` in the product repo (`CLAUDE.md` links to it) | Claude Code reads `CLAUDE.md` by itself |
 | 2. Role | `roles/<id>.md` | `--append-system-prompt` |
-| 3. Document template | `.factory/templates/prd.md` | the task asks the agent to read it |
+| 3. Document template | `.factory/templates/<template>.md` | the task asks the agent to read it |
 | 4. Task for this run | `prompts.ts` | `-p "<text>"` |
 
 `prompts.ts` is layer 4:
 
-- `taskPrompt(role, { feedback, problems })`: the full task. Which files to read, which to
-  create, which template to follow; the customer's comment after a rejection; the problems
-  from the last validation.
+- `taskPrompt(role, { feedback, problems })`: the full task, built from sections:
+  `inputsSection` (files to read), `outputsSection` (files to create; a folder output reads
+  "the folder X: one file per item", and the template applies to every file written),
+  `feedbackSection` (the customer's comment after a rejection) and `problemsSection` (the
+  problems from the last validation).
 - `interruptedPrompt()`: to continue a session after a failure: "check what is already done
   and finish".
 - `qualityPrompt(problems)`: to continue a session after failed validation.
@@ -452,8 +490,46 @@ An agent gets its instructions from **four layers**:
 - every `## …` heading of the template is present in the document;
 - every such heading has some text under it (`<!-- … -->` hints do not count).
 
+`missingTemplateSections(text, template)` is exported for `tasks.ts`, which runs the same
+heading check on the body of every task file.
+
 Returns a list of problems; an empty list means the document is accepted. The orchestrator
 decides, not the agent: the agent may say "done", but the stage only ends after this check.
+
+### tasks.ts
+
+The Tech Lead's output is not one document but a folder: `docs/tasks/T-001.md`,
+`T-002.md`, … Each file has a frontmatter checked with zod:
+
+```markdown
+---
+id: T-002
+title: Plant list API
+type: feature            # setup | feature | chore
+depends_on: [T-001]
+stories: [US-003]
+---
+## Goal
+…
+```
+
+`validateTaskFolder(projectDir, "docs/tasks/", templatePath)` returns the problems:
+
+- the folder has no `T-NNN.md` files;
+- a file has no frontmatter, invalid fields, or an `id` that does not match its file name
+  (`parseTask`);
+- a `## …` section of `templates/task.md` is missing or empty;
+- `depends_on` names a task that does not exist;
+- the dependencies have a cycle (`findDependencyCycle`, a depth-first search), reported as
+  `dependency cycle: T-002 → T-003 → T-002`.
+
+Later steps will read the same files with `parseTask` to pick the next task whose
+dependencies are done.
+
+### frontmatter.ts
+
+`splitFrontmatter(raw)` returns `{ frontmatter, body }` for a file that starts with a `---`
+block, or `undefined` when there is none.
 
 ### errors.ts
 
@@ -711,7 +787,7 @@ sequenceDiagram
   BA->>BA: journal: new entry, sessionId, headBefore
   BA->>C: adapter.run(task)
   C-->>BA: events session, tool…, done
-  BA->>BA: validateArtifact(docs/01-prd.md): ok
+  BA->>BA: validateOutputs (docs/01-prd.md): ok
   BA->>BA: git commit (factory/business-analyst)
   BA-->>G: { stages: done, next: "gate_prd" } → checkpoint
   G->>Gate: route() → gate_prd
@@ -726,7 +802,8 @@ sequenceDiagram
   G->>BA: BA again, the comment is in its task
   Note over BA,Gate: …PRD revised, gate again…
   You->>R: a
-  Gate-->>G: { next: END }
+  Gate-->>G: { next: "designer" }
+  Note over G: designer → data-analyst → architect → gate_arch → tech-lead → gate_tasks,<br/>each role node works like the BA above
   R->>You: Pipeline finished
 ```
 
@@ -766,14 +843,18 @@ Product repo (`~/Home/github/factory-workspace/<name>/`):
 ```
 docs/00-idea.md            the original idea (agents do not change it)
 docs/01-prd.md             the PRD from the BA
+docs/02-ux-spec.md         the UX spec from the Designer
+docs/03-data-model.md      the data model from the Data Analyst
+docs/04-architecture.md    the architecture from the Architect (key decisions inline)
+docs/tasks/T-NNN.md        one file per task from the Tech Lead
 AGENTS.md                  shared rules for all agents (layer 1)
 CLAUDE.md -> AGENTS.md     so Claude Code reads them automatically
 .gitignore                 ignores .factory/
 .factory/                  factory state, not in git
   checkpoints.db           SQLite: the graph state (LangGraph)
   journal.json             stage journal (resume in the middle of a stage)
-  templates/prd.md         document templates (layer 3)
-  runs/business-analyst.jsonl   Claude's raw output, for factory logs
+  templates/*.md           document templates (layer 3)
+  runs/<role>.jsonl        Claude's raw output, for factory logs
 ```
 
 There is no central database: every project keeps its own state in its own `.factory/`
@@ -792,9 +873,9 @@ Factory repo:
 ```
 AGENTS.md                  coding rules for agents working on the factory itself
 CLAUDE.md, GEMINI.md       symlinks to AGENTS.md
-roles/business-analyst.md  role: frontmatter + instructions (layer 2)
+roles/<id>.md              one role each: frontmatter + instructions (layer 2)
 templates/AGENTS.md        copied into every product repo
-templates/prd.md           PRD template
+templates/*.md             prd, ux-spec, data-model, architecture, task
 pipelines/default.yaml     workspace, limits, gates, per-role overrides
 src/                       code (sections above)
 tests/                     vitest
@@ -804,18 +885,19 @@ tests/                     vitest
 
 ## 13. How to add a new stage
 
-Using the Architect as an example:
+Using a QA Engineer who writes a test plan after the Tech Lead as an example:
 
-1. `roles/architect.md`: frontmatter (`inputs: [docs/01-prd.md]`,
-   `outputs: [docs/03-architecture.md]`, `template: architecture.md`, model, tools) +
+1. `roles/qa.md`: frontmatter (`inputs: [docs/01-prd.md, docs/tasks/]`,
+   `outputs: [docs/05-test-plan.md]`, `template: test-plan.md`, model, tools) +
    instructions.
-2. `templates/architecture.md`: the `## …` headings the validator will require.
-3. `src/orchestrator/role-ids.ts`: add `"architect"` to `ROLE_IDS`.
+2. `templates/test-plan.md`: the `## …` headings the validator will require.
+3. `src/orchestrator/role-ids.ts`: add `"qa"` to `ROLE_IDS`.
 4. `src/orchestrator/graph.ts`:
-   - `.addNode("architect", makeRoleNode("architect", "gate_arch"))`;
-   - a `gate_arch` gate via `makeGateNode(...)`;
-   - change `nextNodeOnApprove: END` to `nextNodeOnApprove: "architect"` on `gate_prd`;
-   - add the new names to `DESTINATIONS`, and `addConditionalEdges` for the new nodes.
-5. `pipelines/default.yaml`: `gates: { arch: true }`.
+   - add `"qa"` (and a gate, if any) to `NODE_NAMES`;
+   - `.addNode("qa", makeRoleNode("qa", END))`;
+   - change `nextNodeOnApprove: END` to `nextNodeOnApprove: "qa"` on `gate_tasks`;
+   - `addConditionalEdges("qa", route, DESTINATIONS)`.
+5. A new gate also needs a line in `pipelines/default.yaml` → `gates:`.
 
-The CLI, runner, adapters, journal and validator do not need to change.
+An output ending in `/` is treated as a folder of task files; any other output is one
+document. The CLI, runner, adapters and journal do not need to change.

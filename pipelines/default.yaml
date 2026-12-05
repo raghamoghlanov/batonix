@@ -15,4 +15,6 @@ roles: {}
 
 # Human gates. false = auto-approve.
 gates:
-  prd: true
+  prd: true # after the Business Analyst: the PRD
+  arch: true # after the Architect: UX spec, data model, architecture
+  tasks: false # after the Tech Lead: docs/tasks/

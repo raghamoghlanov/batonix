@@ -20,11 +20,14 @@ export function validateArtifact(
   if (text.trim().length < 50) return [`file ${outputPath} is empty or almost empty`];
   if (!templatePath || !existsSync(templatePath)) return [];
 
+  return missingTemplateSections(text, readFileSync(templatePath, "utf8"));
+}
+
+/** Every `## ` heading of the template must be in the text, with content under it. */
+export function missingTemplateSections(text: string, template: string): string[] {
   const sections = splitSections(text);
 
-  return headings(readFileSync(templatePath, "utf8")).flatMap((heading) =>
-    sectionProblems(heading, sections),
-  );
+  return headings(template).flatMap((heading) => sectionProblems(heading, sections));
 }
 
 function sectionProblems(heading: string, sections: Map<string, string>): string[] {

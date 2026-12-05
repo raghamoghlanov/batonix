@@ -8,11 +8,13 @@ import { commitAll, headSha, resetTo, roleAuthor } from "../workspace/git.ts";
 import { Journal, type JournalEntry } from "../workspace/journal.ts";
 import { type Project, projectAt } from "../workspace/project.ts";
 import { FactoryError, formatResetTime } from "./errors.ts";
+import type { NextNode } from "./graph.ts";
 import { progress } from "./progress.ts";
 import { interruptedPrompt, qualityPrompt, taskPrompt } from "./prompts.ts";
 import type { RoleId } from "./role-ids.ts";
 import { loadRole, type RoleSpec } from "./roles.ts";
 import type { FactoryStateT, FactoryUpdate, PauseInfo } from "./state.ts";
+import { validateTaskFolder } from "./tasks.ts";
 import { validateArtifact } from "./validate.ts";
 
 const BACKOFF_SECONDS = [5, 20, 60];
@@ -52,13 +54,13 @@ type ErrorReaction = { stop: true; update: FactoryUpdate } | { stop: false; run:
  * validation. Never calls interrupt() itself: when it needs a human it returns
  * `pause`, and the graph routes to the shared pause node.
  */
-export function makeRoleNode(roleId: RoleId, nextNodeOnSuccess: string) {
+export function makeRoleNode(roleId: RoleId, nextNodeOnSuccess: NextNode) {
   return (state: FactoryStateT): Promise<FactoryUpdate> =>
     runStage(prepareStage(roleId, state), nextNodeOnSuccess);
 }
 
 /** Attempts the stage until its output passes validation or a human is needed. */
-async function runStage(stage: Stage, nextNodeOnSuccess: string): Promise<FactoryUpdate> {
+async function runStage(stage: Stage, nextNodeOnSuccess: NextNode): Promise<FactoryUpdate> {
   let run = startOrContinueRun(stage);
 
   while (true) {
@@ -305,9 +307,16 @@ function blockedByValidation(stage: Stage, run: StageRun): FactoryUpdate {
 
 /** The agent says it is done; the orchestrator checks for itself. */
 function validateOutputs(stage: Stage): string[] {
-  return stage.role.outputs.flatMap((output) =>
-    validateArtifact(stage.project.dir, output, stage.templatePath),
-  );
+  return stage.role.outputs.flatMap((output) => validateOutput(stage, output));
+}
+
+/** An output ending in "/" is a folder of task files; anything else is one document. */
+function validateOutput(stage: Stage, output: string): string[] {
+  if (output.endsWith("/")) {
+    return validateTaskFolder(stage.project.dir, output, stage.templatePath);
+  }
+
+  return validateArtifact(stage.project.dir, output, stage.templatePath);
 }
 
 function retryWithProblems(stage: Stage, run: StageRun, problems: string[]): StageRun {
@@ -318,7 +327,7 @@ function retryWithProblems(stage: Stage, run: StageRun, problems: string[]): Sta
   return { entry, mode: "quality" };
 }
 
-function completeStage(stage: Stage, nextNodeOnSuccess: string): FactoryUpdate {
+function completeStage(stage: Stage, nextNodeOnSuccess: NextNode): FactoryUpdate {
   const message = `factory(${stage.roleId}): ${stage.role.outputs.join(", ")}`;
 
   commitAll(stage.project.dir, message, roleAuthor(stage.roleId));
