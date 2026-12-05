@@ -1,7 +1,9 @@
 import { END, START, StateGraph } from "@langchain/langgraph";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
 import type { Project } from "../workspace/project.ts";
-import { makeGateNode, makeRoleNode, pauseNode } from "./nodes.ts";
+import { makeGateNode } from "./gate-node.ts";
+import { pauseNode } from "./pause-node.ts";
+import { makeRoleNode } from "./role-node.ts";
 import { FactoryState, type FactoryStateT } from "./state.ts";
 
 /**
@@ -32,7 +34,7 @@ export function buildGraph() {
         id: "prd",
         stage: "business-analyst",
         artifacts: ["docs/01-prd.md"],
-        onApprove: END,
+        nextNodeOnApprove: END,
       }),
     )
     .addNode("await_human", pauseNode)

@@ -25,6 +25,8 @@ const RoleFrontmatter = z.object({
   timeout_minutes: z.number().positive().optional(),
 });
 
+type RoleFrontmatter = z.infer<typeof RoleFrontmatter>;
+
 export interface RoleSpec {
   id: RoleId;
   title: string;
@@ -41,32 +43,48 @@ export interface RoleSpec {
 
 export function loadRole(id: RoleId): RoleSpec {
   const file = join(FACTORY_ROOT, "roles", `${id}.md`);
-  let raw: string;
-
-  try {
-    raw = readFileSync(file, "utf8");
-  } catch {
-    throw new FactoryError("Fatal", `role file not found: ${file}`);
-  }
-
-  const match = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-
-  if (!match) throw new FactoryError("Fatal", `${file} has no YAML frontmatter`);
-
-  const parsed = RoleFrontmatter.safeParse(parseYamlString(match[1] ?? ""));
-
-  if (!parsed.success) {
-    throw new FactoryError("Fatal", `invalid frontmatter in ${file}: ${parsed.error.message}`);
-  }
-
-  const fm = parsed.data;
+  const { frontmatter, body } = splitFrontmatter(file, readRoleFile(file));
+  const fm = parseFrontmatter(file, frontmatter);
 
   if (fm.id !== id) {
     throw new FactoryError("Fatal", `${file} declares id "${fm.id}", expected "${id}"`);
   }
 
+  return withPipelineOverrides(fm, body);
+}
+
+function readRoleFile(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    throw new FactoryError("Fatal", `role file not found: ${file}`);
+  }
+}
+
+function splitFrontmatter(file: string, raw: string): { frontmatter: string; body: string } {
+  const match = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+
+  if (!match) throw new FactoryError("Fatal", `${file} has no YAML frontmatter`);
+
+  return { frontmatter: match[1] ?? "", body: (match[2] ?? "").trim() };
+}
+
+function parseFrontmatter(file: string, yaml: string): RoleFrontmatter {
+  const parsed = RoleFrontmatter.safeParse(parseYamlString(yaml));
+
+  if (!parsed.success) {
+    throw new FactoryError("Fatal", `invalid frontmatter in ${file}: ${parsed.error.message}`);
+  }
+
+  return parsed.data;
+}
+
+/** pipelines/default.yaml may override provider, model and limits per role. */
+function withPipelineOverrides(fm: RoleFrontmatter, instructions: string): RoleSpec {
   const config = loadPipelineConfig();
-  const override = config.roles[id] ?? {};
+  const override = config.roles[fm.id] ?? {};
+  const timeoutMinutes =
+    override.timeout_minutes ?? fm.timeout_minutes ?? config.defaults.timeout_minutes;
 
   return {
     id: fm.id,
@@ -78,8 +96,7 @@ export function loadRole(id: RoleId): RoleSpec {
     outputs: fm.outputs,
     template: fm.template,
     maxAttempts: override.max_attempts ?? fm.max_attempts ?? config.defaults.max_attempts,
-    timeoutMs:
-      (override.timeout_minutes ?? fm.timeout_minutes ?? config.defaults.timeout_minutes) * 60_000,
-    instructions: (match[2] ?? "").trim(),
+    timeoutMs: timeoutMinutes * 60_000,
+    instructions,
   };
 }

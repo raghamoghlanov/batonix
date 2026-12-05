@@ -89,6 +89,21 @@ The code must be easy to read top to bottom by a human.
 - Nodes never call `interrupt()` except the gate and pause nodes; a role node returns
   `pause` and the router sends the graph to `await_human`.
 
+## Documentation
+
+`docs/ARCHITECTURE.md` must always describe the code as it is. Update it in the same change
+whenever you:
+
+- add, remove or rename a file in `src/`, or change what a file is responsible for;
+- add a graph node, gate or edge, or change how the router picks the next node;
+- change the state fields, the journal, the error classes or how resume works;
+- add or change a CLI command, a role, a template or a setting in `pipelines/default.yaml`;
+- add an adapter or change the `AgentAdapter` interface;
+- change anything else a reader would need to understand how the factory works.
+
+Update the affected sections, tables and diagrams, not only the text. If a change makes
+part of the document wrong and you cannot fix it, say so in your report.
+
 ## Git
 
 - Do not commit, push or create branches unless asked.

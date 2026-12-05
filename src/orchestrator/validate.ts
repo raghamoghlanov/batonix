@@ -20,49 +20,58 @@ export function validateArtifact(
   if (text.trim().length < 50) return [`file ${outputPath} is empty or almost empty`];
   if (!templatePath || !existsSync(templatePath)) return [];
 
-  const required = headings(readFileSync(templatePath, "utf8"));
   const sections = splitSections(text);
-  const problems: string[] = [];
 
-  for (const heading of required) {
-    const body = sections.get(normalize(heading));
-
-    if (body === undefined) problems.push(`missing required section "## ${heading}"`);
-    else if (!body.replace(/<!--[\s\S]*?-->/g, "").trim()) {
-      problems.push(`section "## ${heading}" is empty (template hints alone do not count)`);
-    }
-  }
-
-  return problems;
+  return headings(readFileSync(templatePath, "utf8")).flatMap((heading) =>
+    sectionProblems(heading, sections),
+  );
 }
 
+function sectionProblems(heading: string, sections: Map<string, string>): string[] {
+  const body = sections.get(normalize(heading));
+
+  if (body === undefined) return [`missing required section "## ${heading}"`];
+  if (!withoutHints(body).trim()) {
+    return [`section "## ${heading}" is empty (template hints alone do not count)`];
+  }
+
+  return [];
+}
+
+function withoutHints(markdown: string): string {
+  return markdown.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+const HEADING = /^## +(.+?)\s*$/;
+
 function headings(markdown: string): string[] {
-  return [...markdown.matchAll(/^## +(.+?)\s*$/gm)].map((m) => m[1] ?? "");
+  return markdown.split("\n").flatMap((line) => headingOf(line) ?? []);
+}
+
+function headingOf(line: string): string | undefined {
+  return line.match(HEADING)?.[1];
 }
 
 function normalize(heading: string): string {
   return heading.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+/** Normalized heading → the text under it, up to the next `## ` heading. */
 function splitSections(markdown: string): Map<string, string> {
-  const result = new Map<string, string>();
-  let current: string | undefined;
-  let body: string[] = [];
+  const sections = new Map<string, string[]>();
+  let current: string[] | undefined;
 
   for (const line of markdown.split("\n")) {
-    const m = line.match(/^## +(.+?)\s*$/);
+    const heading = headingOf(line);
 
-    if (m) {
-      if (current !== undefined) result.set(current, body.join("\n"));
-
-      current = normalize(m[1] ?? "");
-      body = [];
-    } else if (current !== undefined) {
-      body.push(line);
+    if (heading === undefined) {
+      current?.push(line);
+      continue;
     }
+
+    current = [];
+    sections.set(normalize(heading), current);
   }
 
-  if (current !== undefined) result.set(current, body.join("\n"));
-
-  return result;
+  return new Map([...sections].map(([heading, lines]) => [heading, lines.join("\n")]));
 }

@@ -36,7 +36,7 @@ Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARC
 | `templates/` | artifact templates (`prd.md`) and shared agent rules (`AGENTS.md`) |
 | `pipelines/default.yaml` | workspace folder, limits, gates, per-role provider/model overrides |
 | `src/orchestrator/graph.ts` | stage order (the LangGraph graph) |
-| `src/orchestrator/nodes.ts` | role node (runs the agent, validation, retries, resume), gate, pause |
+| `src/orchestrator/*-node.ts` | `role-node.ts` (runs the agent, validation, retries, resume), `gate-node.ts`, `pause-node.ts` |
 | `src/adapters/` | the common `AgentAdapter` interface and `claude.ts` |
 
 Product repo: `docs/` (artifacts), `AGENTS.md` (+ `CLAUDE.md` → symlink), `.factory/`

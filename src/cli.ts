@@ -7,10 +7,13 @@ import { listAdapters } from "./adapters/registry.ts";
 import { workspaceDir } from "./config.ts";
 import { FactoryError } from "./orchestrator/errors.ts";
 import { bold, dim, green, progress, red, yellow } from "./orchestrator/progress.ts";
-import { isRoleId, ROLE_IDS } from "./orchestrator/role-ids.ts";
+import { isRoleId, ROLE_IDS, type RoleId } from "./orchestrator/role-ids.ts";
+import type { InterruptPayload, StageStatus } from "./orchestrator/state.ts";
 import { drive, handleInterrupt, inspect } from "./runner.ts";
-import { Journal } from "./workspace/journal.ts";
-import { initProject, resolveProject } from "./workspace/project.ts";
+import { Journal, type JournalEntry } from "./workspace/journal.ts";
+import { initProject, type Project, resolveProject } from "./workspace/project.ts";
+
+// --- Commands -----------------------------------------------------------------
 
 const cli = new Cli()
   .name("factory")
@@ -23,119 +26,40 @@ cli
   .argument("<idea>", "markdown file with the idea")
   .option("-n, --name <name>", "project name (latin letters); defaults to the idea file name")
   .option("-w, --workspace <dir>", `where to create the product repo (default ${workspaceDir()})`)
-  .action(async (idea: string, opts: { name?: string; workspace?: string }) => {
-    const project = initProject(idea, opts);
-
-    console.log(`${bold("▶")} ${project.slug}  ${dim(project.dir)}`);
-    await drive(project, { projectDir: project.dir });
-  });
+  .action(runIdea);
 
 cli
   .command("resume")
   .description("continue where it stopped (after a crash, rate limit, login or block)")
   .argument("[project]", "project path or name")
-  .action(async (arg?: string) => {
-    const project = resolveProject(arg);
-    const { snapshot, interrupt, started } = await inspect(project);
+  .action(resumeProject);
 
-    if (!started) {
-      // Project was created but the graph never got its first checkpoint.
-      await drive(project, { projectDir: project.dir });
-    } else if (interrupt) {
-      const answer = await handleInterrupt(project, interrupt, { autoContinue: true });
+cli
+  .command("approve")
+  .description("approve the current gate")
+  .argument("[project]", "project path or name")
+  .action((arg?: string) => decideGate(arg, "approve"));
 
-      if (answer) await drive(project, new Command({ resume: answer }));
-    } else if (snapshot.next.length > 0) {
-      await drive(project, null);
-    } else {
-      console.log(green("Pipeline already finished."));
-    }
-  });
-
-for (const decision of ["approve", "reject"] as const) {
-  cli
-    .command(decision)
-    .description(
-      decision === "approve"
-        ? "approve the current gate"
-        : "send the gate's result back for rework",
-    )
-    .argument("[project]", "project path or name")
-    .option("-m, --message <comment>", "what to fix (for reject)")
-    .action(async (arg: string | undefined, opts: { message?: string }) => {
-      const project = resolveProject(arg);
-      const { interrupt } = await inspect(project);
-
-      if (interrupt?.kind !== "gate") {
-        throw new FactoryError("Fatal", "no gate is waiting for a decision (see factory status)");
-      }
-
-      if (decision === "reject" && !opts.message) {
-        throw new FactoryError("Fatal", 'reject needs a comment: -m "what to fix"');
-      }
-
-      await drive(project, new Command({ resume: { decision, comment: opts.message } }));
-    });
-}
+cli
+  .command("reject")
+  .description("send the gate's result back for rework")
+  .argument("[project]", "project path or name")
+  .requiredOption("-m, --message <comment>", "what to fix")
+  .action((arg: string | undefined, opts: { message: string }) =>
+    decideGate(arg, "reject", opts.message),
+  );
 
 cli
   .command("abort")
   .description("stop a blocked or paused pipeline")
   .argument("[project]", "project path or name")
-  .action(async (arg?: string) => {
-    const project = resolveProject(arg);
-    const { interrupt } = await inspect(project);
-
-    if (!interrupt || interrupt.kind === "gate") {
-      throw new FactoryError("Fatal", "abort only works for a pause/block. At a gate use reject.");
-    }
-
-    await drive(project, new Command({ resume: { action: "abort" } }));
-  });
+  .action(abortPipeline);
 
 cli
   .command("status")
   .description("where the pipeline is now")
   .argument("[project]", "project path or name")
-  .action(async (arg?: string) => {
-    const project = resolveProject(arg);
-    const { snapshot, interrupt } = await inspect(project);
-
-    const values = snapshot.values as {
-      stages?: Record<string, string>;
-      gates?: Record<string, { decision: string; comment?: string }>;
-    };
-
-    const journal = new Journal(project).all();
-
-    console.log(`${bold(project.slug)}  ${dim(project.dir)}\n`);
-
-    for (const [stage, entry] of Object.entries(journal)) {
-      const status = values.stages?.[stage] ?? entry.status;
-      const mark = status === "done" ? green("✔") : status === "blocked" ? red("⛔") : yellow("◐");
-
-      const err =
-        entry.lastError && status !== "done" ? dim(`  last error: ${entry.lastError.kind}`) : "";
-
-      console.log(`${mark} ${stage.padEnd(18)} ${status.padEnd(8)} attempt ${entry.attempt}${err}`);
-    }
-
-    for (const [gate, record] of Object.entries(values.gates ?? {})) {
-      console.log(
-        `${record.decision === "approved" ? green("✔") : yellow("↩")} gate ${gate.padEnd(13)} ${record.decision}${record.comment ? dim(`  «${record.comment}»`) : ""}`,
-      );
-    }
-
-    if (interrupt) {
-      console.log(
-        `\n${yellow("⏸")} Waiting for: ${interrupt.kind === "gate" ? `decision on gate ${interrupt.gate}` : `${interrupt.kind} — ${interrupt.message}`}`,
-      );
-    } else if (snapshot.next.length > 0) {
-      console.log(`\n${yellow("⏸")} Stopped before: ${snapshot.next.join(", ")} → factory resume`);
-    } else if (Object.keys(journal).length) {
-      console.log(`\n${green("■")} Pipeline finished`);
-    }
-  });
+  .action(showStatus);
 
 cli
   .command("logs")
@@ -143,70 +67,215 @@ cli
   .argument("<stage>", "role id, e.g. business-analyst")
   .argument("[project]", "project path or name")
   .option("-n, --lines <n>", "how many recent actions to show", "40")
-  .action((stage: string, arg: string | undefined, opts: { lines: string }) => {
-    if (!isRoleId(stage)) {
-      throw new FactoryError("Fatal", `unknown role "${stage}". Roles: ${ROLE_IDS.join(", ")}`);
-    }
-
-    const project = resolveProject(arg);
-    const file = join(project.factoryDir, "runs", `${stage}.jsonl`);
-
-    if (!existsSync(file)) throw new FactoryError("Fatal", `no log: ${file}`);
-
-    const lines: string[] = [];
-
-    for (const raw of readFileSync(file, "utf8").split("\n")) {
-      if (!raw.trim()) continue;
-
-      const obj = JSON.parse(raw) as Record<string, unknown>;
-      const message = obj.message as { content?: Array<Record<string, unknown>> } | undefined;
-
-      if (obj.type === "system" && obj.subtype === "init")
-        lines.push(dim(`── session ${String(obj.session_id)}`));
-
-      for (const block of message?.content ?? []) {
-        if (obj.type === "assistant" && block.type === "tool_use") {
-          const input = (block.input ?? {}) as Record<string, unknown>;
-
-          lines.push(
-            `▸ ${String(block.name)} ${String(input.file_path ?? input.command ?? input.pattern ?? "")}`,
-          );
-        } else if (obj.type === "assistant" && block.type === "text") {
-          lines.push(String(block.text).trim());
-        }
-      }
-
-      if (obj.type === "result") lines.push(dim(`── result: ${String(obj.subtype)}`));
-    }
-
-    console.log(lines.slice(-Number(opts.lines)).join("\n"));
-    console.log(dim(`\nfull log: ${file}`));
-  });
+  .action(showLogs);
 
 cli
   .command("doctor")
   .description("check that agent CLIs are installed and use a subscription")
-  .action(async () => {
-    for (const adapter of listAdapters()) {
-      console.log(bold(adapter.id));
-
-      for (const check of await adapter.doctor()) {
-        console.log(`  ${check.ok ? green("✔") : red("✘")} ${check.name}  ${dim(check.detail)}`);
-
-        if (!check.ok) process.exitCode = 1;
-      }
-    }
-
-    console.log(`\nworkspace: ${workspaceDir()}`);
-  });
+  .action(checkSetup);
 
 try {
   await cli.parseAsync();
 } catch (err) {
-  if (err instanceof FactoryError) {
-    progress.error(err.message);
-    process.exitCode = 1;
-  } else {
-    throw err;
+  if (!(err instanceof FactoryError)) throw err;
+
+  progress.error(err.message);
+  process.exitCode = 1;
+}
+
+// --- run, resume, approve / reject, abort -------------------------------------
+
+async function runIdea(idea: string, opts: { name?: string; workspace?: string }) {
+  const project = initProject(idea, opts);
+
+  console.log(`${bold("▶")} ${project.slug}  ${dim(project.dir)}`);
+  await drive(project, { projectDir: project.dir });
+}
+
+async function resumeProject(arg?: string) {
+  const project = resolveProject(arg);
+  const { snapshot, interrupt, started } = await inspect(project);
+
+  // The project was created but the graph never got its first checkpoint.
+  if (!started) return drive(project, { projectDir: project.dir });
+
+  if (interrupt) return answerInterrupt(project, interrupt);
+
+  // The process died in the middle of a node: continue from the last checkpoint.
+  if (snapshot.next.length > 0) return drive(project, null);
+
+  console.log(green("Pipeline already finished."));
+}
+
+async function answerInterrupt(project: Project, interrupt: InterruptPayload) {
+  const answer = await handleInterrupt(project, interrupt, { autoContinue: true });
+
+  if (answer) await drive(project, new Command({ resume: answer }));
+}
+
+async function decideGate(
+  arg: string | undefined,
+  decision: "approve" | "reject",
+  comment?: string,
+) {
+  const project = resolveProject(arg);
+  const { interrupt } = await inspect(project);
+
+  if (interrupt?.kind !== "gate") {
+    throw new FactoryError("Fatal", "no gate is waiting for a decision (see factory status)");
   }
+
+  await drive(project, new Command({ resume: { decision, comment } }));
+}
+
+async function abortPipeline(arg?: string) {
+  const project = resolveProject(arg);
+  const { interrupt } = await inspect(project);
+
+  if (!interrupt || interrupt.kind === "gate") {
+    throw new FactoryError("Fatal", "abort only works for a pause/block. At a gate use reject.");
+  }
+
+  await drive(project, new Command({ resume: { action: "abort" } }));
+}
+
+// --- status -------------------------------------------------------------------
+
+interface GraphValues {
+  stages?: Record<string, StageStatus>;
+  gates?: Record<string, { decision: string; comment?: string }>;
+}
+
+async function showStatus(arg?: string) {
+  const project = resolveProject(arg);
+  const { snapshot, interrupt } = await inspect(project);
+  const values = snapshot.values as GraphValues;
+  const journal = new Journal(project).all();
+
+  console.log(`${bold(project.slug)}  ${dim(project.dir)}\n`);
+
+  for (const [stage, entry] of Object.entries(journal)) {
+    console.log(stageLine(stage, entry, values.stages?.[stage] ?? entry.status));
+  }
+
+  for (const [gate, record] of Object.entries(values.gates ?? {})) {
+    console.log(gateLine(gate, record));
+  }
+
+  const whereStopped = whereStoppedLine(interrupt, snapshot.next, Object.keys(journal).length > 0);
+
+  if (whereStopped) console.log(`\n${whereStopped}`);
+}
+
+function stageLine(stage: string, entry: JournalEntry, status: string): string {
+  const lastError =
+    entry.lastError && status !== "done" ? dim(`  last error: ${entry.lastError.kind}`) : "";
+
+  return `${stageMark(status)} ${stage.padEnd(18)} ${status.padEnd(8)} attempt ${entry.attempt}${lastError}`;
+}
+
+function stageMark(status: string): string {
+  if (status === "done") return green("✔");
+  if (status === "blocked") return red("⛔");
+
+  return yellow("◐");
+}
+
+function gateLine(gate: string, record: { decision: string; comment?: string }): string {
+  const mark = record.decision === "approved" ? green("✔") : yellow("↩");
+  const comment = record.comment ? dim(`  «${record.comment}»`) : "";
+
+  return `${mark} gate ${gate.padEnd(13)} ${record.decision}${comment}`;
+}
+
+function whereStoppedLine(
+  interrupt: InterruptPayload | undefined,
+  nextNodes: readonly string[],
+  hasStarted: boolean,
+): string | undefined {
+  if (interrupt?.kind === "gate")
+    return `${yellow("⏸")} Waiting for: decision on gate ${interrupt.gate}`;
+  if (interrupt) return `${yellow("⏸")} Waiting for: ${interrupt.kind} — ${interrupt.message}`;
+  if (nextNodes.length > 0)
+    return `${yellow("⏸")} Stopped before: ${nextNodes.join(", ")} → factory resume`;
+  if (hasStarted) return `${green("■")} Pipeline finished`;
+
+  return undefined;
+}
+
+// --- logs ---------------------------------------------------------------------
+
+function showLogs(stage: string, arg: string | undefined, opts: { lines: string }) {
+  const roleId = requireRoleId(stage);
+  const project = resolveProject(arg);
+  const file = logFile(project, roleId);
+  const lines = readLogRecords(file).flatMap(describeLogRecord);
+
+  console.log(lines.slice(-Number(opts.lines)).join("\n"));
+  console.log(dim(`\nfull log: ${file}`));
+}
+
+function requireRoleId(stage: string): RoleId {
+  if (isRoleId(stage)) return stage;
+
+  throw new FactoryError("Fatal", `unknown role "${stage}". Roles: ${ROLE_IDS.join(", ")}`);
+}
+
+function logFile(project: Project, roleId: RoleId): string {
+  const file = join(project.factoryDir, "runs", `${roleId}.jsonl`);
+
+  if (!existsSync(file)) throw new FactoryError("Fatal", `no log: ${file}`);
+
+  return file;
+}
+
+function readLogRecords(file: string): Record<string, unknown>[] {
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+/** One raw stream-json record → the lines worth showing to a human. */
+function describeLogRecord(record: Record<string, unknown>): string[] {
+  if (record.type === "system" && record.subtype === "init") {
+    return [dim(`── session ${String(record.session_id)}`)];
+  }
+
+  if (record.type === "result") return [dim(`── result: ${String(record.subtype)}`)];
+  if (record.type === "assistant") return assistantLines(record);
+
+  return [];
+}
+
+function assistantLines(record: Record<string, unknown>): string[] {
+  const message = record.message as { content?: Array<Record<string, unknown>> } | undefined;
+
+  return (message?.content ?? []).flatMap(describeContentBlock);
+}
+
+function describeContentBlock(block: Record<string, unknown>): string[] {
+  if (block.type === "text") return [String(block.text).trim()];
+  if (block.type !== "tool_use") return [];
+
+  const input = (block.input ?? {}) as Record<string, unknown>;
+  const target = input.file_path ?? input.command ?? input.pattern ?? "";
+
+  return [`▸ ${String(block.name)} ${String(target)}`];
+}
+
+// --- doctor -------------------------------------------------------------------
+
+async function checkSetup() {
+  for (const adapter of listAdapters()) {
+    console.log(bold(adapter.id));
+
+    for (const check of await adapter.doctor()) {
+      console.log(`  ${check.ok ? green("✔") : red("✘")} ${check.name}  ${dim(check.detail)}`);
+
+      if (!check.ok) process.exitCode = 1;
+    }
+  }
+
+  console.log(`\nworkspace: ${workspaceDir()}`);
 }

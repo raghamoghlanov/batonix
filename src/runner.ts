@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { createInterface } from "node:readline/promises";
+import { createInterface, type Interface } from "node:readline/promises";
 import { Command } from "@langchain/langgraph";
 import { FactoryError, formatResetTime } from "./orchestrator/errors.ts";
 import { openGraph } from "./orchestrator/graph.ts";
@@ -40,38 +40,52 @@ export async function inspect(project: Project) {
  * terminal (gates ask a/e/r/q); otherwise prints what to run next and exits.
  */
 export async function drive(project: Project, input: GraphInput): Promise<void> {
-  let next = input;
+  let next: GraphInput | undefined = input;
 
-  while (true) {
-    const { graph, config, close } = openGraph(project);
+  while (next !== undefined) {
+    const succeeded = await runGraph(project, next);
 
-    try {
-      await graph.invoke(next, config);
-    } catch (err) {
-      reportError(project, err);
-      process.exitCode = 1;
+    if (!succeeded) return;
 
-      return;
-    } finally {
-      close();
-    }
-
-    const { snapshot, interrupt } = await inspect(project);
-
-    if (!interrupt) {
-      if (snapshot.next.length === 0) {
-        console.log(`\n${green("■")} Pipeline finished. Product repo: ${project.dir}`);
-      }
-
-      return;
-    }
-
-    const answer = await handleInterrupt(project, interrupt, { autoContinue: false });
-
-    if (!answer) return;
-
-    next = new Command({ resume: answer });
+    next = await inputAfterStop(project);
   }
+}
+
+/** Runs until END or the next interrupt; nodes print progress themselves. */
+async function runGraph(project: Project, input: GraphInput): Promise<boolean> {
+  const { graph, config, close } = openGraph(project);
+
+  try {
+    await graph.invoke(input, config);
+
+    return true;
+  } catch (err) {
+    reportError(project, err);
+    process.exitCode = 1;
+
+    return false;
+  } finally {
+    close();
+  }
+}
+
+/** The graph stopped: answer its interrupt, or return undefined to exit. */
+async function inputAfterStop(project: Project): Promise<GraphInput | undefined> {
+  const { snapshot, interrupt } = await inspect(project);
+
+  if (!interrupt) {
+    if (snapshot.next.length === 0) printFinished(project);
+
+    return undefined;
+  }
+
+  const answer = await handleInterrupt(project, interrupt, { autoContinue: false });
+
+  return answer ? new Command({ resume: answer }) : undefined;
+}
+
+function printFinished(project: Project): void {
+  console.log(`\n${green("■")} Pipeline finished. Product repo: ${project.dir}`);
 }
 
 /** Decides how to answer an interrupt; returns undefined to stop and exit. */
@@ -81,114 +95,143 @@ export async function handleInterrupt(
   opts: { autoContinue: boolean },
 ): Promise<ResumeValue | undefined> {
   if (payload.kind === "gate") return askGate(project, payload);
+  if (payload.kind === "blocked") return askBlocked(project, payload, opts.autoContinue);
 
-  return askPause(project, payload, opts.autoContinue);
+  return askToWait(project, payload, opts.autoContinue);
 }
 
-async function askGate(project: Project, gate: GatePayload): Promise<GateAnswer | undefined> {
-  const files = gate.artifacts.map((a) => join(project.dir, a));
+// --- Gate ---------------------------------------------------------------------
 
+async function askGate(project: Project, gate: GatePayload): Promise<GateAnswer | undefined> {
+  const files = gate.artifacts.map((artifact) => join(project.dir, artifact));
+
+  printGate(gate, files);
+
+  if (!process.stdin.isTTY) return printGateCommands(project);
+
+  return withTerminal((rl) => promptGateDecision(rl, project, files));
+}
+
+function printGate(gate: GatePayload, files: string[]): void {
   console.log(
     `\n${yellow("⏸")} ${bold(`GATE ${gate.gate}`)}: stage ${gate.stage} output is ready for review`,
   );
 
-  for (const f of files) console.log(`   ${cyan(f)}`);
+  for (const file of files) console.log(`   ${cyan(file)}`);
+}
 
-  if (!process.stdin.isTTY) {
-    console.log(
-      dim(
-        `   Approve: factory approve ${project.slug}\n   Reject:  factory reject ${project.slug} -m "what to fix"`,
-      ),
-    );
+function printGateCommands(project: Project): undefined {
+  console.log(dim(`   Approve: factory approve ${project.slug}`));
+  console.log(dim(`   Reject:  factory reject ${project.slug} -m "what to fix"`));
 
-    return undefined;
+  return undefined;
+}
+
+async function promptGateDecision(
+  rl: Interface,
+  project: Project,
+  files: string[],
+): Promise<GateAnswer | undefined> {
+  while (true) {
+    const key = await askKey(rl, "   [a]pprove  [e]dit  [r]eject  [q]uit > ");
+
+    if (key === "a") return { decision: "approve" };
+    if (key === "r")
+      return { decision: "reject", comment: await rl.question("   What to fix? > ") };
+    if (key === "q") return quitAtGate(project);
+    if (key === "e") openInEditor(files);
   }
+}
 
+function openInEditor(files: string[]): void {
+  const editor = process.env.VISUAL ?? process.env.EDITOR ?? "vi";
+
+  spawnSync(editor, files, { stdio: "inherit", shell: true });
+  console.log(dim('   Your edits will be committed as "customer edits" on approval.'));
+}
+
+function quitAtGate(project: Project): undefined {
+  console.log(dim(`   Paused. To continue: factory resume ${project.slug}`));
+
+  return undefined;
+}
+
+// --- Pause: rate limit or login -----------------------------------------------
+
+/** `factory resume` means the human dealt with it; otherwise say what to do and exit. */
+function askToWait(
+  project: Project,
+  pause: PauseInfo,
+  autoContinue: boolean,
+): PauseAnswer | undefined {
+  if (autoContinue) return { action: "continue" };
+
+  console.log(`\n${yellow("⏸")} ${pause.stage}: ${pause.message}`);
+  console.log(dim(`   ${whatToDoBeforeResume(pause)}`));
+  console.log(dim(`   Then: factory resume ${project.slug}`));
+
+  return undefined;
+}
+
+function whatToDoBeforeResume(pause: PauseInfo): string {
+  if (pause.kind === "rate_limit") return `Wait until ${formatResetTime(pause.resetsAt)}.`;
+
+  return pause.hint ?? "Log in again.";
+}
+
+// --- Pause: blocked stage -----------------------------------------------------
+
+/** `factory resume` on a blocked stage means "give it fresh attempts". */
+async function askBlocked(
+  project: Project,
+  pause: PauseInfo,
+  autoContinue: boolean,
+): Promise<PauseAnswer | undefined> {
+  if (autoContinue) return { action: "retry" };
+
+  printBlocked(pause);
+
+  if (!process.stdin.isTTY) return printBlockedCommands(project);
+
+  return withTerminal(promptBlockedDecision);
+}
+
+function printBlocked(pause: PauseInfo): void {
+  console.log(`\n${red("⛔")} ${bold(pause.stage)} is blocked: ${pause.message}`);
+
+  for (const problem of pause.problems ?? []) console.log(`   - ${problem}`);
+}
+
+function printBlockedCommands(project: Project): undefined {
+  console.log(dim(`   More attempts: factory resume ${project.slug}`));
+  console.log(dim(`   Stop:          factory abort ${project.slug}`));
+
+  return undefined;
+}
+
+async function promptBlockedDecision(rl: Interface): Promise<PauseAnswer | undefined> {
+  const key = await askKey(rl, "   [r]etry (new attempts)  [a]bort  [q]uit > ");
+
+  if (key === "r") return { action: "retry" };
+  if (key === "a") return { action: "abort" };
+
+  return undefined;
+}
+
+// --- Terminal helpers ---------------------------------------------------------
+
+async function withTerminal<T>(ask: (rl: Interface) => Promise<T>): Promise<T> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
   try {
-    while (true) {
-      const key = (await rl.question("   [a]pprove  [e]dit  [r]eject  [q]uit > "))
-        .trim()
-        .toLowerCase();
-
-      if (key === "a") return { decision: "approve" };
-
-      if (key === "r") {
-        const comment = await rl.question("   What to fix? > ");
-
-        return { decision: "reject", comment };
-      }
-
-      if (key === "e") {
-        const editor = process.env.VISUAL ?? process.env.EDITOR ?? "vi";
-
-        spawnSync(editor, files, { stdio: "inherit", shell: true });
-        console.log(dim('   Your edits will be committed as "customer edits" on approval.'));
-        continue;
-      }
-
-      if (key === "q") {
-        console.log(dim(`   Paused. To continue: factory resume ${project.slug}`));
-
-        return undefined;
-      }
-    }
+    return await ask(rl);
   } finally {
     rl.close();
   }
 }
 
-async function askPause(
-  project: Project,
-  pause: PauseInfo,
-  autoContinue: boolean,
-): Promise<PauseAnswer | undefined> {
-  if (pause.kind === "rate_limit" || pause.kind === "auth") {
-    if (autoContinue) return { action: "continue" };
-
-    console.log(`\n${yellow("⏸")} ${pause.stage}: ${pause.message}`);
-
-    if (pause.kind === "rate_limit") {
-      console.log(
-        dim(`   After ${formatResetTime(pause.resetsAt)} run: factory resume ${project.slug}`),
-      );
-    } else {
-      console.log(dim(`   ${pause.hint ?? ""}\n   Then: factory resume ${project.slug}`));
-    }
-
-    return undefined;
-  }
-
-  // `factory resume` on a blocked stage means "give it fresh attempts".
-  if (autoContinue) return { action: "retry" };
-
-  console.log(`\n${red("⛔")} ${bold(pause.stage)} is blocked: ${pause.message}`);
-
-  for (const p of pause.problems ?? []) console.log(`   - ${p}`);
-
-  if (!process.stdin.isTTY) {
-    console.log(
-      dim(`   More attempts: factory resume ${project.slug}   Stop: factory abort ${project.slug}`),
-    );
-
-    return undefined;
-  }
-
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-
-  try {
-    const key = (await rl.question("   [r]etry (new attempts)  [a]bort  [q]uit > "))
-      .trim()
-      .toLowerCase();
-
-    if (key === "r") return { action: "retry" };
-    if (key === "a") return { action: "abort" };
-
-    return undefined;
-  } finally {
-    rl.close();
-  }
+async function askKey(rl: Interface, question: string): Promise<string> {
+  return (await rl.question(question)).trim().toLowerCase();
 }
 
 function reportError(project: Project, err: unknown) {

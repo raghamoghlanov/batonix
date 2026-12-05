@@ -48,7 +48,7 @@ Layers, top to bottom:
  src/orchestrator/graph.ts  the LangGraph graph: which nodes, where to go next
       │
       ▼
- src/orchestrator/nodes.ts  what each node does (run a role, gate, pause)
+ src/orchestrator/*-node.ts what each node does (role-node, gate-node, pause-node)
       │
       ▼
  src/adapters/claude.ts ─── starts `claude -p …` as a child process
@@ -72,7 +72,9 @@ three things do not mix.
 | `src/config.ts` | Reads `pipelines/default.yaml`: workspace folder, limits, gates, per-role overrides. |
 | `src/orchestrator/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
 | `src/orchestrator/graph.ts` | The graph itself: nodes, transitions, SQLite. |
-| `src/orchestrator/nodes.ts` | Node logic: role node, gate node, pause node. The most important file. |
+| `src/orchestrator/role-node.ts` | The role node: runs the agent, validates, retries, resumes. The most important file. |
+| `src/orchestrator/gate-node.ts` | The gate node: waits for approve / reject. |
+| `src/orchestrator/pause-node.ts` | The pause node: waits for a human after a rate limit, expired login or block. |
 | `src/orchestrator/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
 | `src/orchestrator/roles.ts` | Loads `roles/<id>.md`: frontmatter + instruction text. |
 | `src/orchestrator/prompts.ts` | Builds the task text for each agent run. |
@@ -96,15 +98,19 @@ graph TD
   cli --> journal[workspace/journal.ts]
   cli --> registry[adapters/registry.ts]
   runner --> graphts[orchestrator/graph.ts]
-  graphts --> nodes[orchestrator/nodes.ts]
+  graphts --> rolenode[orchestrator/role-node.ts]
+  graphts --> gatenode[orchestrator/gate-node.ts]
+  graphts --> pausenode[orchestrator/pause-node.ts]
   graphts --> state[orchestrator/state.ts]
-  nodes --> roles[orchestrator/roles.ts]
-  nodes --> prompts[orchestrator/prompts.ts]
-  nodes --> validate[orchestrator/validate.ts]
-  nodes --> progress[orchestrator/progress.ts]
-  nodes --> registry
-  nodes --> journal
-  nodes --> git[workspace/git.ts]
+  rolenode --> roles[orchestrator/roles.ts]
+  rolenode --> prompts[orchestrator/prompts.ts]
+  rolenode --> validate[orchestrator/validate.ts]
+  rolenode --> progress[orchestrator/progress.ts]
+  rolenode --> registry
+  rolenode --> journal
+  rolenode --> git[workspace/git.ts]
+  gatenode --> git
+  pausenode --> journal
   registry --> claude[adapters/claude.ts]
   claude --> env[adapters/env.ts]
   roles --> config[config.ts]
@@ -246,7 +252,7 @@ const route = (state) => (state.pause ? "await_human" : state.next || END);
   the graph to `await_human`, regardless of `next`.
 - An empty `next` means the end.
 
-This keeps the transition logic next to the node logic (in `nodes.ts`), and `graph.ts` stays
+This keeps the transition logic next to the node logic (in the `*-node.ts` files), and `graph.ts` stays
 a short list of which nodes exist.
 
 `DESTINATIONS` lists every name `route` can return. LangGraph needs it to know all possible
@@ -303,73 +309,89 @@ State fields:
 
 See section 4.
 
-### nodes.ts: the role node (`makeRoleNode`)
+### role-node.ts: the role node (`makeRoleNode`)
 
-`makeRoleNode(roleId, nextStateOnSuccess)` returns a node function. Inside is a loop of
-attempts.
+`makeRoleNode(roleId, nextNodeOnSuccess)` returns a node function. The node resolves
+everything it needs once (`prepareStage`) and hands it to `runStage`, which reads as a plan:
 
-**Preparation:**
+```ts
+async function runStage(stage, nextNodeOnSuccess) {
+  let run = startOrContinueRun(stage);
 
-1. `loadRole(roleId)` reads `roles/business-analyst.md` (model, tools, inputs/outputs,
-   template, limits, instruction text).
-2. `getAdapter(role.provider)` picks the adapter (always Claude for now).
-3. Reads the stage's journal entry (`journal.get(roleId)`):
-   - an entry with `status: "running"` exists → the previous run of this stage did not
-     finish (the process was killed, or there was a pause). Mode `interrupted` or `quality`,
-     **same agent session**;
-   - otherwise → a new entry: new `sessionId` (UUID), `headBefore` = current git HEAD,
-     attempt 1. Mode `fresh`.
+  while (true) {
+    if (attemptsExhausted(stage, run)) return blockedByValidation(stage, run);
 
-**The attempt loop:**
+    const attempt = await runAgentOnce(stage, run);
+    …
+    if (attempt.error) {
+      const reaction = await reactToError(stage, run, attempt.error);
+      if (reaction.stop) return reaction.update;
+      run = reaction.run;
+      continue;
+    }
 
+    const problems = validateOutputs(stage);
+    if (problems.length === 0) return completeStage(stage, nextNodeOnSuccess);
+    run = retryWithProblems(stage, run, problems);
+  }
+}
 ```
-while true:
-  more attempts than max_attempts?        → return pause(blocked)
-  resume = has the CLI already created the session?
-  prompt = fresh       → taskPrompt(...)        the full task
-           quality     → qualityPrompt(...)     "this failed validation, fix it"
-           interrupted → interruptedPrompt()    "you were interrupted, finish the job"
-  run the adapter, read events:
-     session      → journal: sessionStarted = true
-     tool         → print ▸ Write docs/01-prd.md
-     done / error → remember it
-  on error:
-     RateLimit         → return pause(rate_limit)
-     AuthExpired       → return pause(auth)
-     Fatal             → throw (the graph stops)
-     session not found → git reset to headBefore, new session, start over
-     other Transient   → wait 5/20/60 s and retry (up to transient_retries times),
-                         then pause(blocked)
-  when the agent says "done":
-     validateArtifact(...) for every output file
-     no problems → git commit as factory/business-analyst,
-                   journal: done, return { stages: done, next: nextStateOnSuccess }
-     problems    → attempt + 1, mode quality, next iteration
-```
+
+Two small types carry the work between steps:
+
+- `Stage`: everything resolved once per node run (role, adapter, project, journal, template
+  path, gate feedback, retry limit).
+- `StageRun`: the journal entry and the `RunMode` of the next agent run: `fresh` (the full
+  task), `interrupted` ("finish what you started") or `quality` ("fix these problems").
+
+The steps, in the order the file defines them:
+
+| Function | What it does |
+|---|---|
+| `prepareStage` | Loads `roles/<id>.md` (`loadRole`), picks the adapter (`getAdapter`), opens the journal. |
+| `startOrContinueRun` | A journal entry with `status: "running"` means the last run never finished (killed or paused): `continueRun` keeps the **same agent session** in mode `interrupted` or `quality`. Otherwise `startRun` writes a new entry: new `sessionId`, `headBefore` = current git HEAD, attempt 1, mode `fresh`. |
+| `runAgentOnce` | Builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: `session` → `markSessionStarted`, `tool` → printed, `done` / `error` → remembered. |
+| `promptFor` | A new session gets `taskPrompt` (full task); a resumed one gets `qualityPrompt` or `interruptedPrompt`. |
+| `reactToError` | A flat list of reactions, see below. Returns `stop(update)` or `retry(run)`. |
+| `validateOutputs` | `validateArtifact` for every output file. |
+| `retryWithProblems` | Attempt + 1, mode `quality`, the problems go into the next prompt. |
+| `completeStage` | git commit as `factory/<role>`, journal `done`, returns `{ stages: done, next: nextNodeOnSuccess }`. |
+
+`reactToError`:
+
+| Error | Reaction |
+|---|---|
+| `Fatal` | throw: the graph stops |
+| `RateLimit` | `stop(pauseForRateLimit)` |
+| `AuthExpired` | `stop(pauseForLogin)` |
+| `Transient` + `session_not_found` | `retry(restartWithNewSession)`: git reset to `headBefore`, new session |
+| other `Transient`, retries used up | `stop(blockedByFailures)` |
+| other `Transient` | `retry(waitAndRetry)`: wait 5 / 20 / 60 s, continue the same session |
 
 Important: the role node **never calls `interrupt()` itself**. When a human is needed it
-returns `pause: {...}`, and the router sends the graph to `await_human`. That keeps the
-"wait for a human" logic in one place.
+returns `pause: {...}` (built by `pauseStage`), and the router sends the graph to
+`await_human`. That keeps the "wait for a human" logic in one place.
 
-### nodes.ts: the gate node (`makeGateNode`)
+### gate-node.ts: the gate node (`makeGateNode`)
 
 1. If the gate is disabled in `pipelines/default.yaml` (`gates: { prd: false }`) → approved
-   right away (`auto: true`), `next = onApprove`.
+   right away (`autoApprove`, `auto: true`), `next = nextNodeOnApprove`.
 2. Otherwise `interrupt(payload)`: the graph stops, the CLI shows the files and waits for a
    decision.
 3. After resume (the node runs again and `interrupt()` returns the answer):
-   - it commits whatever the human edited by hand as `gate(prd): customer edits`;
-   - `approve` → `next = onApprove` (currently `END`);
+   - `commitCustomerEdits` commits whatever the human edited by hand as
+     `gate(prd): customer edits`;
+   - `approve` → `next = nextNodeOnApprove` (currently `END`);
    - `reject` → stores the comment in `feedback["business-analyst"]` and sets
      `next = "business-analyst"`: the graph goes back to the BA, who gets the comment in its
      task.
 
-### nodes.ts: the pause node (`pauseNode`)
+### pause-node.ts: the pause node (`pauseNode`)
 
 1. Takes `state.pause` and calls `interrupt(pause)`. The graph stops.
 2. After resume:
    - `abort` → end of the graph;
-   - `retry` on a blocked stage → the journal resets the attempts to 1;
+   - `retry` on a blocked stage → `giveFreshAttempts` resets the attempts to 1 in the journal;
    - in every case `pause = null`, `next = <stage>` → the graph runs the stage node again,
      and it continues the same agent session from the journal.
 
@@ -438,7 +460,7 @@ decides, not the agent: the agent may say "done", but the stage only ends after 
 The error classes the orchestrator reacts to. Each adapter maps its CLI's errors onto these
 classes, so the graph treats every provider the same way:
 
-| Class | Example | Reaction (in `nodes.ts`) |
+| Class | Example | Reaction (in `role-node.ts`) |
 |---|---|---|
 | `RateLimit` | subscription limit used up | pause until the window resets |
 | `AuthExpired` | `/login` needed | pause with a hint on how to log in |
@@ -485,34 +507,45 @@ Opens the graph, calls `getState` and returns:
 
 The main loop:
 
-```
-repeat:
-  open the graph, graph.invoke(input)   ← the graph runs until END or an interrupt
-     exception → print the error and "State saved. After fixing: factory resume", exit
-  inspect()
-  no interrupt   → the graph reached the end → "Pipeline finished", exit
-  an interrupt   → handleInterrupt():
-     no answer (non-interactive mode or [q]uit) → exit, the graph waits in SQLite
-     an answer  → input = new Command({ resume: answer }), next iteration
+```ts
+let next = input;
+
+while (next !== undefined) {
+  const succeeded = await runGraph(project, next);   // invoke until END or an interrupt
+  if (!succeeded) return;                            // error printed, state saved
+  next = await inputAfterStop(project);              // answer to the interrupt, or undefined
+}
 ```
 
-### handleInterrupt → askGate / askPause
+- `runGraph` opens the graph, calls `graph.invoke(input)` and closes it. On an exception it
+  prints the error and "State saved. After fixing: factory resume".
+- `inputAfterStop` calls `inspect()`. No interrupt → the graph reached the end ("Pipeline
+  finished"). An interrupt → `handleInterrupt()`; no answer (non-interactive mode or `[q]uit`)
+  means exit with the graph waiting in SQLite, an answer becomes
+  `new Command({ resume: answer })` for the next iteration.
+
+### handleInterrupt → askGate / askToWait / askBlocked
 
 - **Gate** in a terminal: `[a]pprove [e]dit [r]eject [q]uit`. `e` opens the document in
   `$VISUAL` / `$EDITOR` / `vi`. When stdin is not a terminal (script, CI) it prints the
   `factory approve` / `factory reject` commands and exits.
-- **Pause** `rate_limit` / `auth`: under `factory resume` (`autoContinue: true`) it answers
-  `continue` right away; otherwise it prints what to do and exits.
-- **Pause** `blocked`: under `factory resume` it answers `retry` (fresh attempts); in a
-  terminal it asks `[r]etry [a]bort [q]uit`.
+- **Pause** `rate_limit` / `auth` (`askToWait`): under `factory resume`
+  (`autoContinue: true`) it answers `continue` right away; otherwise it prints what to do
+  (wait until the reset time, or log in) and exits.
+- **Pause** `blocked` (`askBlocked`): under `factory resume` it answers `retry` (fresh
+  attempts); in a terminal it asks `[r]etry [a]bort [q]uit`.
+
+Terminal questions go through `withTerminal` (opens and always closes readline) and `askKey`.
 
 ---
 
 ## 7. cli.ts: commands
 
 `cli.ts` is the entry point of the `factory` command
-(`package.json` → `"bin": { "factory": "src/cli.ts" }`). The `commander` library parses the
-arguments and calls the right handler.
+(`package.json` → `"bin": { "factory": "src/cli.ts" }`). The top of the file is a table of
+commands (`commander`); each command points to a named handler function defined further down
+(`runIdea`, `resumeProject`, `decideGate`, `abortPipeline`, `showStatus`, `showLogs`,
+`checkSetup`).
 
 | Command | What it calls |
 |---|---|
@@ -528,16 +561,19 @@ arguments and calls the right handler.
 `resume` handles four cases:
 
 ```ts
-if (!started)              // project created, but the graph died before its first checkpoint
-  drive(project, { projectDir });          // start over
-else if (interrupt)        // the graph is stopped at a gate or pause
-  answer = handleInterrupt(..., { autoContinue: true });
-  drive(project, new Command({ resume: answer }));
-else if (snapshot.next.length > 0)  // the process was killed in the middle of a node
-  drive(project, null);                    // continue from the last checkpoint
-else
-  "Pipeline already finished."
+// The project was created but the graph never got its first checkpoint.
+if (!started) return drive(project, { projectDir: project.dir });
+
+if (interrupt) return answerInterrupt(project, interrupt);   // gate or pause
+
+// The process died in the middle of a node: continue from the last checkpoint.
+if (snapshot.next.length > 0) return drive(project, null);
+
+console.log("Pipeline already finished.");
 ```
+
+`status` is built from small line builders (`stageLine`, `gateLine`, `whereStoppedLine`), and
+`logs` turns each raw stream-json record into readable lines (`describeLogRecord`).
 
 `[project]` is always optional: `resolveProject()` looks for it as a path, as a name in the
 workspace and in the current folder; if the workspace has a single project, it takes that one.
@@ -585,13 +621,17 @@ parsing anything from the output: the id is already in the journal.
 
 `run()`:
 
-1. Starts `claude` as a child process with an environment without API keys (`childEnv()`).
-2. Reads stdout line by line and appends every line to `.factory/runs/<role>.jsonl`.
-3. `parseClaudeEvent()` turns lines into events (`system/init` → `session`,
-   `tool_use` → `tool`, `rate_limit_event` → `rate_limit`).
-4. Timeout → `SIGTERM` and `Transient(timeout)`.
-5. At the end: a successful `result` → `done`; otherwise `classifyClaudeFailure()` decides the
-   class (`RateLimit`, `AuthExpired`, …) from the error text and the last `rate_limit_event`.
+1. Starts `claude` as a child process with an environment without API keys (`childEnv()`),
+   and sets up `waitForExit`, `collectStderr` and `killAfter` (the timeout).
+2. `readEvents` reads stdout line by line, appends every line to
+   `.factory/runs/<role>.jsonl`, and yields events from `parseClaudeEvent()`
+   (`system/init` → `session`, `tool_use` → `tool`, `rate_limit_event` → `rate_limit`).
+   The final `result` line and the last rate-limit event are kept in a `StreamOutcome`.
+3. `finalEvent` turns the outcome into exactly one last event: spawn failure → `Fatal`,
+   timeout → `Transient(timeout)`, a successful `result` → `done`, anything else →
+   `classifyClaudeFailure()`, which matches the error text against named patterns
+   (`RATE_LIMIT_TEXT`, `LOGIN_TEXT`, `SESSION_NOT_FOUND_TEXT`, `BAD_OPTIONS_TEXT`) and the
+   last rate-limit event.
 
 ### registry.ts
 
@@ -610,11 +650,12 @@ never allow that.
 
 ### project.ts
 
-- `initProject(idea, { name, workspace })` creates the product repo: `git init`,
-  `docs/00-idea.md` (a copy of the idea), `AGENTS.md` + the `CLAUDE.md` link, `.gitignore`
-  (which contains `.factory/`), copies the templates into `.factory/templates/`, makes the
-  first commit.
-- `resolveProject(arg)` finds a project from the CLI argument.
+- `initProject(idea, { name, workspace })` creates the product repo in named steps:
+  `assertNoProjectYet`, `createFolders` (+ `git init`), `writeIdeaAndRules`
+  (`docs/00-idea.md`, `AGENTS.md` + the `CLAUDE.md` link, `.gitignore` with `.factory/`),
+  `copyArtifactTemplates` (into `.factory/templates/`), then the first commit.
+- `resolveProject(arg)` finds a project from the CLI argument: a path or a name in the
+  workspace; without an argument, the current folder or the only project in the workspace.
 - `Project` holds the paths: `dir`, `factoryDir` (`.factory`), `dbPath` (`checkpoints.db`),
   `threadId`.
 
@@ -760,7 +801,7 @@ Using the Architect as an example:
 4. `src/orchestrator/graph.ts`:
    - `.addNode("architect", makeRoleNode("architect", "gate_arch"))`;
    - a `gate_arch` gate via `makeGateNode(...)`;
-   - change `onApprove: END` to `onApprove: "architect"` on `gate_prd`;
+   - change `nextNodeOnApprove: END` to `nextNodeOnApprove: "architect"` on `gate_prd`;
    - add the new names to `DESTINATIONS`, and `addConditionalEdges` for the new nodes.
 5. `pipelines/default.yaml`: `gates: { arch: true }`.
 

@@ -1,9 +1,36 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import { FactoryError } from "../orchestrator/errors.ts";
 import { childEnv, runCommand } from "./env.ts";
 import type { AgentAdapter, AgentEvent, AgentTask, DoctorCheck } from "./types.ts";
+
+type RateLimitInfo = Extract<AgentEvent, { type: "rate_limit" }>;
+
+interface ClaudeResult {
+  type: "result";
+  subtype: string;
+  is_error: boolean;
+  result?: string;
+  session_id?: string;
+  duration_ms?: number;
+}
+
+/** What the stream told us before the process exited. */
+interface StreamOutcome {
+  result?: ClaudeResult;
+  rateLimit?: RateLimitInfo;
+}
+
+/** A child process with stdout and stderr piped and stdin closed. */
+type AgentProcess = ChildProcessByStdio<null, Readable, Readable>;
+
+interface ProcessExit {
+  code: number | null;
+  signal: string | null;
+  error?: Error;
+}
 
 /**
  * Claude Code adapter: runs `claude -p` headless with stream-json output.
@@ -20,7 +47,7 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   buildArgs(task: AgentTask): string[] {
-    const args = [
+    return [
       "-p",
       task.prompt,
       "--output-format",
@@ -31,26 +58,17 @@ export class ClaudeAdapter implements AgentAdapter {
       // Headless: anything not pre-allowed is denied instead of prompting.
       "--permission-mode",
       "dontAsk",
+      ...modelArgs(task),
+      ...toolArgs(task),
+      // Claude lets us choose the session id up front, so resume never depends on parsing output.
+      task.resume ? "--resume" : "--session-id",
+      task.sessionId,
     ];
-
-    if (task.model) args.push("--model", task.model);
-
-    if (task.allowedTools?.length) {
-      // --tools: what the agent can see at all (so e.g. BA has no Bash, not even read-only);
-      // --allowedTools: what runs without a permission prompt (may carry patterns like "Bash(git *)").
-      const baseTools = [...new Set(task.allowedTools.map((t) => t.replace(/\(.*\)$/, "")))];
-
-      args.push("--tools", baseTools.join(","), "--allowedTools", task.allowedTools.join(","));
-    }
-
-    // Claude lets us choose the session id up front, so resume never depends on parsing output.
-    args.push(task.resume ? "--resume" : "--session-id", task.sessionId);
-
-    return args;
   }
 
   async doctor(): Promise<DoctorCheck[]> {
     const version = await runCommand(this.bin, ["--version"]);
+    const apiKeySet = Boolean(process.env.ANTHROPIC_API_KEY);
 
     return [
       {
@@ -60,8 +78,8 @@ export class ClaudeAdapter implements AgentAdapter {
       },
       {
         name: "ANTHROPIC_API_KEY not set",
-        ok: !process.env.ANTHROPIC_API_KEY,
-        detail: process.env.ANTHROPIC_API_KEY
+        ok: !apiKeySet,
+        detail: apiKeySet
           ? "set: the orchestrator strips it from agents, but better remove it from the environment"
           : "using the subscription",
       },
@@ -75,161 +93,201 @@ export class ClaudeAdapter implements AgentAdapter {
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    let stderr = "";
-
-    child.stderr.on("data", (d: Buffer) => {
-      stderr += d.toString();
-    });
-
-    const exited = new Promise<{ code: number | null; signal: string | null; error?: Error }>(
-      (resolve) => {
-        child.once("error", (error) => resolve({ code: null, signal: null, error }));
-        child.once("close", (code, signal) => resolve({ code, signal }));
-      },
-    );
-
-    let timedOut = false;
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-    }, task.timeoutMs);
-
-    let result: ClaudeResult | undefined;
-    let rateLimit: RateLimitInfo | undefined;
+    const exited = waitForExit(child);
+    const stderr = collectStderr(child);
+    const timeout = killAfter(child, task.timeoutMs);
+    const outcome: StreamOutcome = {};
 
     try {
-      const lines = createInterface({ input: child.stdout });
-
-      for await (const line of lines) {
-        if (!line.trim()) continue;
-        if (task.logFile) appendFileSync(task.logFile, `${line}\n`);
-
-        let obj: Record<string, unknown>;
-
-        try {
-          obj = JSON.parse(line);
-        } catch {
-          continue;
-        }
-
-        if (obj.type === "result") {
-          result = obj as unknown as ClaudeResult;
-          continue;
-        }
-
-        for (const event of parseClaudeEvent(obj)) {
-          if (event.type === "rate_limit") rateLimit = event;
-
-          yield event;
-        }
-      }
+      yield* readEvents(child, task.logFile, outcome);
     } finally {
-      clearTimeout(timer);
+      timeout.cancel();
     }
 
-    const exit = await exited;
+    yield this.finalEvent(task, await exited, timeout.fired(), outcome, stderr());
+  }
 
-    if (exit.error) {
-      const notFound = (exit.error as NodeJS.ErrnoException).code === "ENOENT";
+  /** Every run ends with exactly one `done` or `error` event. */
+  private finalEvent(
+    task: AgentTask,
+    exit: ProcessExit,
+    timedOut: boolean,
+    outcome: StreamOutcome,
+    stderr: string,
+  ): AgentEvent {
+    if (exit.error) return errorEvent(this.spawnFailure(exit.error));
+    if (timedOut) return errorEvent(timeoutError(task.timeoutMs));
 
-      yield {
-        type: "error",
-        error: new FactoryError(
-          "Fatal",
-          notFound ? `claude CLI not found (${this.bin})` : exit.error.message,
-        ),
-      };
-
-      return;
-    }
-
-    if (timedOut) {
-      yield {
-        type: "error",
-        error: new FactoryError("Transient", `timeout ${Math.round(task.timeoutMs / 60000)} min`, {
-          code: "timeout",
-        }),
-      };
-
-      return;
-    }
+    const result = outcome.result;
 
     if (result && !result.is_error && result.subtype === "success") {
-      yield { type: "done", summary: result.result ?? "", durationMs: result.duration_ms };
-
-      return;
+      return { type: "done", summary: result.result ?? "", durationMs: result.duration_ms };
     }
 
-    yield {
-      type: "error",
-      error: classifyClaudeFailure({
+    return errorEvent(
+      classifyClaudeFailure({
         resultText: result?.result ?? result?.subtype,
         stderr,
         exitCode: exit.code,
         signal: exit.signal,
-        rateLimit,
+        rateLimit: outcome.rateLimit,
         loginHint: this.loginHint,
       }),
-    };
+    );
+  }
+
+  private spawnFailure(error: Error): FactoryError {
+    const notFound = (error as NodeJS.ErrnoException).code === "ENOENT";
+
+    return new FactoryError(
+      "Fatal",
+      notFound ? `claude CLI not found (${this.bin})` : error.message,
+    );
   }
 }
 
-interface ClaudeResult {
-  type: "result";
-  subtype: string;
-  is_error: boolean;
-  result?: string;
-  session_id?: string;
-  duration_ms?: number;
+// --- Command line -------------------------------------------------------------
+
+function modelArgs(task: AgentTask): string[] {
+  return task.model ? ["--model", task.model] : [];
 }
 
-type RateLimitInfo = Extract<AgentEvent, { type: "rate_limit" }>;
+/**
+ * --tools: what the agent can see at all (so e.g. BA has no Bash, not even read-only);
+ * --allowedTools: what runs without a permission prompt (may carry patterns like "Bash(git *)").
+ */
+function toolArgs(task: AgentTask): string[] {
+  if (!task.allowedTools?.length) return [];
 
-/** Translates one stream-json line from Claude Code into normalized events. */
-export function parseClaudeEvent(obj: Record<string, unknown>): AgentEvent[] {
-  if (obj.type === "system" && obj.subtype === "init") {
-    return [
-      {
-        type: "session",
-        sessionId: String(obj.session_id),
-        model: typeof obj.model === "string" ? obj.model : undefined,
-      },
-    ];
-  }
+  const baseTools = [...new Set(task.allowedTools.map((tool) => tool.replace(/\(.*\)$/, "")))];
 
-  if (obj.type === "rate_limit_event") {
-    const info = (obj.rate_limit_info ?? {}) as Record<string, unknown>;
-    const windows = (info.unifiedWindows ?? {}) as Record<string, { utilization?: number }>;
-    const window = windows[String(info.rateLimitType)];
+  return ["--tools", baseTools.join(","), "--allowedTools", task.allowedTools.join(",")];
+}
 
-    return [
-      {
-        type: "rate_limit",
-        status: String(info.status ?? "unknown"),
-        resetsAt: typeof info.resetsAt === "number" ? info.resetsAt : undefined,
-        utilization: window?.utilization,
-      },
-    ];
-  }
+// --- Process plumbing ---------------------------------------------------------
 
-  if (obj.type === "assistant") {
-    const message = obj.message as { content?: Array<Record<string, unknown>> } | undefined;
-    const events: AgentEvent[] = [];
+function waitForExit(child: AgentProcess): Promise<ProcessExit> {
+  return new Promise((resolve) => {
+    child.once("error", (error) => resolve({ code: null, signal: null, error }));
+    child.once("close", (code, signal) => resolve({ code, signal }));
+  });
+}
 
-    for (const block of message?.content ?? []) {
-      if (block.type === "tool_use") {
-        events.push({
-          type: "tool",
-          name: String(block.name),
-          detail: describeToolInput(block.input),
-        });
-      } else if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
-        events.push({ type: "text", text: block.text });
-      }
+/** Returns a function that gives everything written to stderr so far. */
+function collectStderr(child: AgentProcess): () => string {
+  let text = "";
+
+  child.stderr.on("data", (chunk: Buffer) => {
+    text += chunk.toString();
+  });
+
+  return () => text;
+}
+
+function killAfter(child: AgentProcess, ms: number) {
+  let fired = false;
+
+  const timer = setTimeout(() => {
+    fired = true;
+    child.kill("SIGTERM");
+  }, ms);
+
+  return { cancel: () => clearTimeout(timer), fired: () => fired };
+}
+
+/**
+ * Reads stream-json lines, logs them raw and yields normalized events.
+ * The final `result` line and the last rate-limit event are kept in `outcome`.
+ */
+async function* readEvents(
+  child: AgentProcess,
+  logFile: string | undefined,
+  outcome: StreamOutcome,
+): AsyncGenerator<AgentEvent> {
+  for await (const line of createInterface({ input: child.stdout })) {
+    if (!line.trim()) continue;
+
+    if (logFile) appendFileSync(logFile, `${line}\n`);
+
+    const record = parseJsonLine(line);
+
+    if (!record) continue;
+
+    if (record.type === "result") {
+      outcome.result = record as unknown as ClaudeResult;
+      continue;
     }
 
-    return events;
+    for (const event of parseClaudeEvent(record)) {
+      if (event.type === "rate_limit") outcome.rateLimit = event;
+
+      yield event;
+    }
+  }
+}
+
+function parseJsonLine(line: string): Record<string, unknown> | undefined {
+  try {
+    return JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+function errorEvent(error: FactoryError): AgentEvent {
+  return { type: "error", error };
+}
+
+function timeoutError(timeoutMs: number): FactoryError {
+  return new FactoryError("Transient", `timeout ${Math.round(timeoutMs / 60000)} min`, {
+    code: "timeout",
+  });
+}
+
+// --- Stream events ------------------------------------------------------------
+
+/** Translates one stream-json line from Claude Code into normalized events. */
+export function parseClaudeEvent(record: Record<string, unknown>): AgentEvent[] {
+  if (record.type === "system" && record.subtype === "init") return [sessionEvent(record)];
+  if (record.type === "rate_limit_event") return [rateLimitEvent(record)];
+  if (record.type === "assistant") return assistantEvents(record);
+
+  return [];
+}
+
+function sessionEvent(record: Record<string, unknown>): AgentEvent {
+  return {
+    type: "session",
+    sessionId: String(record.session_id),
+    model: typeof record.model === "string" ? record.model : undefined,
+  };
+}
+
+function rateLimitEvent(record: Record<string, unknown>): AgentEvent {
+  const info = (record.rate_limit_info ?? {}) as Record<string, unknown>;
+  const windows = (info.unifiedWindows ?? {}) as Record<string, { utilization?: number }>;
+
+  return {
+    type: "rate_limit",
+    status: String(info.status ?? "unknown"),
+    resetsAt: typeof info.resetsAt === "number" ? info.resetsAt : undefined,
+    utilization: windows[String(info.rateLimitType)]?.utilization,
+  };
+}
+
+function assistantEvents(record: Record<string, unknown>): AgentEvent[] {
+  const message = record.message as { content?: Array<Record<string, unknown>> } | undefined;
+
+  return (message?.content ?? []).flatMap(contentBlockEvents);
+}
+
+function contentBlockEvents(block: Record<string, unknown>): AgentEvent[] {
+  if (block.type === "tool_use") {
+    return [{ type: "tool", name: String(block.name), detail: describeToolInput(block.input) }];
+  }
+
+  if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+    return [{ type: "text", text: block.text }];
   }
 
   return [];
@@ -244,6 +302,8 @@ function describeToolInput(input: unknown): string | undefined {
   return typeof value === "string" ? value.split("\n")[0]?.slice(0, 120) : undefined;
 }
 
+// --- Failure classification ---------------------------------------------------
+
 export interface ClaudeFailure {
   resultText?: string;
   stderr: string;
@@ -253,43 +313,48 @@ export interface ClaudeFailure {
   loginHint?: string;
 }
 
+const RATE_LIMIT_TEXT = /usage limit|rate limit|limit reached|limit will reset|\b429\b/;
+
+const LOGIN_TEXT =
+  /\/login|not logged in|please log in|oauth token|invalid api key|authentication_error|\b401\b/;
+
+const SESSION_NOT_FOUND_TEXT = /no conversation found|session .*not found/;
+
+const BAD_OPTIONS_TEXT = /unknown option|invalid model|not a valid model|error: option/;
+
 /** Maps a failed Claude Code run onto the orchestrator's error classes. */
 export function classifyClaudeFailure(f: ClaudeFailure): FactoryError {
-  const text = `${f.resultText ?? ""}\n${f.stderr}`;
-  const lower = text.toLowerCase();
-  const short = text.trim().split("\n").slice(-3).join(" ").slice(0, 300) || `exit ${f.exitCode}`;
+  const text = `${f.resultText ?? ""}\n${f.stderr}`.toLowerCase();
 
-  if (
-    f.rateLimit?.status === "rejected" ||
-    /usage limit|rate limit|limit reached|limit will reset|\b429\b/.test(lower)
-  ) {
+  if (f.rateLimit?.status === "rejected" || RATE_LIMIT_TEXT.test(text)) {
     return new FactoryError("RateLimit", "subscription limit reached", {
       resetsAt: f.rateLimit?.resetsAt,
     });
   }
 
-  if (
-    /\/login|not logged in|please log in|oauth token|invalid api key|authentication_error|\b401\b/.test(
-      lower,
-    )
-  ) {
+  if (LOGIN_TEXT.test(text)) {
     return new FactoryError("AuthExpired", "the agent needs to log in again", {
       hint: f.loginHint,
     });
   }
 
-  if (/no conversation found|session .*not found/.test(lower)) {
-    return new FactoryError("Transient", "agent session not found", {
-      code: "session_not_found",
-    });
+  if (SESSION_NOT_FOUND_TEXT.test(text)) {
+    return new FactoryError("Transient", "agent session not found", { code: "session_not_found" });
   }
 
-  if (/unknown option|invalid model|not a valid model|error: option/.test(lower)) {
-    return new FactoryError("Fatal", `invalid claude launch options: ${short}`);
+  if (BAD_OPTIONS_TEXT.test(text)) {
+    return new FactoryError("Fatal", `invalid claude launch options: ${shortFailure(f)}`);
   }
 
   // Crashes, overload, network errors and anything unrecognized: bounded retries.
-  return new FactoryError("Transient", short, {
+  return new FactoryError("Transient", shortFailure(f), {
     code: f.signal ? `signal_${f.signal}` : undefined,
   });
+}
+
+/** The last lines of the error output, or the exit code when there is none. */
+function shortFailure(f: ClaudeFailure): string {
+  const text = `${f.resultText ?? ""}\n${f.stderr}`.trim();
+
+  return text.split("\n").slice(-3).join(" ").slice(0, 300) || `exit ${f.exitCode}`;
 }

@@ -34,32 +34,45 @@ export function projectAt(dir: string): Project {
 
 /** Accepts a path, a slug inside the workspace, or nothing (current directory). */
 export function resolveProject(arg?: string): Project {
-  const candidates = arg ? [resolve(arg), join(workspaceDir(), arg)] : [process.cwd()];
+  if (!arg) return projectInCurrentDirOrOnlyOne();
 
-  for (const dir of candidates) {
-    if (existsSync(join(dir, ".factory"))) return projectAt(dir);
-  }
+  const dir = [resolve(arg), join(workspaceDir(), arg)].find(isProjectDir);
 
-  if (!arg) {
-    const ws = workspaceDir();
-    const projects = existsSync(ws)
-      ? readdirSync(ws).filter((d) => existsSync(join(ws, d, ".factory")))
-      : [];
-
-    if (projects.length === 1 && projects[0]) return projectAt(join(ws, projects[0]));
-
-    throw new FactoryError(
-      "Fatal",
-      projects.length
-        ? `specify a project: ${projects.join(", ")}`
-        : "project not found: run `factory run <idea.md>`",
-    );
-  }
+  if (dir) return projectAt(dir);
 
   throw new FactoryError(
     "Fatal",
     `project "${arg}" not found (neither a path nor a name in ${workspaceDir()})`,
   );
+}
+
+function projectInCurrentDirOrOnlyOne(): Project {
+  if (isProjectDir(process.cwd())) return projectAt(process.cwd());
+
+  const projects = projectsInWorkspace();
+
+  if (projects.length === 1 && projects[0]) return projectAt(projects[0]);
+
+  throw new FactoryError(
+    "Fatal",
+    projects.length
+      ? `specify a project: ${projects.map((p) => basename(p)).join(", ")}`
+      : "project not found: run `factory run <idea.md>`",
+  );
+}
+
+function projectsInWorkspace(): string[] {
+  const ws = workspaceDir();
+
+  if (!existsSync(ws)) return [];
+
+  return readdirSync(ws)
+    .map((name) => join(ws, name))
+    .filter(isProjectDir);
+}
+
+function isProjectDir(dir: string): boolean {
+  return existsSync(join(dir, ".factory"));
 }
 
 export function slugify(name: string): string {
@@ -81,43 +94,54 @@ export function initProject(
   if (!existsSync(idea)) throw new FactoryError("Fatal", `idea file not found: ${idea}`);
 
   const slug = slugify(opts.name ?? basename(idea, extname(idea)));
-  const dir = join(workspaceDir(opts.workspace), slug);
+  const project = projectAt(join(workspaceDir(opts.workspace), slug));
 
-  if (existsSync(join(dir, ".factory"))) {
-    throw new FactoryError(
-      "Fatal",
-      `project ${dir} already exists. Continue: factory resume ${slug}. New one: --name <another-name>`,
-    );
-  }
+  assertNoProjectYet(project);
+  createFolders(project);
+  writeIdeaAndRules(project, idea);
+  copyArtifactTemplates(project);
 
-  const project = projectAt(dir);
-
-  mkdirSync(join(dir, "docs"), { recursive: true });
-  mkdirSync(join(project.factoryDir, "runs"), { recursive: true });
-  mkdirSync(join(project.factoryDir, "templates"), { recursive: true });
-
-  if (!existsSync(join(dir, ".git"))) git(dir, ["init", "-q", "-b", "main"]);
-
-  writeFileSync(join(dir, "docs", "00-idea.md"), readFileSync(idea, "utf8"));
-  // Layer 1: shared rules every agent reads automatically.
-  copyFileSync(join(FACTORY_ROOT, "templates", "AGENTS.md"), join(dir, "AGENTS.md"));
-  symlinkSync("AGENTS.md", join(dir, "CLAUDE.md"));
-  writeFileSync(join(dir, ".gitignore"), ".factory/\nnode_modules/\n.DS_Store\n");
-
-  // Layer 3: artifact templates, readable by agents but kept out of the product history.
-  for (const file of readdirSync(join(FACTORY_ROOT, "templates"))) {
-    if (file !== "AGENTS.md") {
-      copyFileSync(
-        join(FACTORY_ROOT, "templates", file),
-        join(project.factoryDir, "templates", file),
-      );
-    }
-  }
-
-  commitAll(dir, "factory: idea and project rules", {
+  commitAll(project.dir, "factory: idea and project rules", {
     name: "factory",
     email: "factory@factory.local",
   });
 
   return project;
+}
+
+function assertNoProjectYet(project: Project): void {
+  if (!isProjectDir(project.dir)) return;
+
+  throw new FactoryError(
+    "Fatal",
+    `project ${project.dir} already exists. Continue: factory resume ${project.slug}. New one: --name <another-name>`,
+  );
+}
+
+function createFolders(project: Project): void {
+  mkdirSync(join(project.dir, "docs"), { recursive: true });
+  mkdirSync(join(project.factoryDir, "runs"), { recursive: true });
+  mkdirSync(join(project.factoryDir, "templates"), { recursive: true });
+
+  if (!existsSync(join(project.dir, ".git"))) git(project.dir, ["init", "-q", "-b", "main"]);
+}
+
+/** Layer 1: shared rules every agent reads automatically (CLAUDE.md links to AGENTS.md). */
+function writeIdeaAndRules(project: Project, idea: string): void {
+  writeFileSync(join(project.dir, "docs", "00-idea.md"), readFileSync(idea, "utf8"));
+  copyFileSync(join(FACTORY_ROOT, "templates", "AGENTS.md"), join(project.dir, "AGENTS.md"));
+  symlinkSync("AGENTS.md", join(project.dir, "CLAUDE.md"));
+  writeFileSync(join(project.dir, ".gitignore"), ".factory/\nnode_modules/\n.DS_Store\n");
+}
+
+/** Layer 3: artifact templates, readable by agents but kept out of the product history. */
+function copyArtifactTemplates(project: Project): void {
+  const templates = readdirSync(join(FACTORY_ROOT, "templates")).filter((f) => f !== "AGENTS.md");
+
+  for (const file of templates) {
+    copyFileSync(
+      join(FACTORY_ROOT, "templates", file),
+      join(project.factoryDir, "templates", file),
+    );
+  }
 }
