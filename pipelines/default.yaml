@@ -1,0 +1,18 @@
+# Factory pipeline settings. Stage order lives in src/orchestrator/graph.ts;
+# this file only parametrizes it.
+
+# Where product repos are created (one folder per idea).
+workspace: ~/factory-workspace
+
+defaults:
+  max_attempts: 3 # validation failures before a stage is "blocked"
+  timeout_minutes: 30 # per agent run
+  transient_retries: 3 # crashes / network errors before "blocked"
+
+# Per-role overrides of roles/<id>.md frontmatter (provider, model, limits).
+# Later, e.g.:  designer: { provider: gemini }
+roles: {}
+
+# Human gates. false = auto-approve.
+gates:
+  prd: true

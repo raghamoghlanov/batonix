@@ -1,0 +1,49 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { parse } from "yaml";
+import { z } from "zod";
+
+/** Root of the factory repo (roles/, templates/, pipelines/ live here). */
+export const FACTORY_ROOT = resolve(import.meta.dirname, "..");
+
+const RoleOverride = z.object({
+  provider: z.enum(["claude", "codex", "gemini"]).optional(),
+  model: z.string().optional(),
+  max_attempts: z.number().int().positive().optional(),
+  timeout_minutes: z.number().positive().optional(),
+});
+
+const PipelineConfig = z.object({
+  workspace: z.string().default("~/factory-workspace"),
+  defaults: z
+    .object({
+      max_attempts: z.number().int().positive().default(3),
+      timeout_minutes: z.number().positive().default(30),
+      transient_retries: z.number().int().nonnegative().default(3),
+    })
+    .default({ max_attempts: 3, timeout_minutes: 30, transient_retries: 3 }),
+  roles: z.record(z.string(), RoleOverride).default({}),
+  gates: z.record(z.string(), z.boolean()).default({}),
+});
+
+export type PipelineConfig = z.infer<typeof PipelineConfig>;
+export type RoleOverride = z.infer<typeof RoleOverride>;
+
+let cached: PipelineConfig | undefined;
+
+export function loadPipelineConfig(): PipelineConfig {
+  if (cached) return cached;
+  const file = process.env.FACTORY_PIPELINE ?? join(FACTORY_ROOT, "pipelines", "default.yaml");
+  cached = PipelineConfig.parse(parse(readFileSync(file, "utf8")) ?? {});
+  return cached;
+}
+
+export function workspaceDir(override?: string): string {
+  const raw = override ?? process.env.FACTORY_WORKSPACE ?? loadPipelineConfig().workspace;
+  return resolve(raw.replace(/^~(?=$|\/)/, homedir()));
+}
+
+export function gateEnabled(gate: string): boolean {
+  return loadPipelineConfig().gates[gate] ?? true;
+}
