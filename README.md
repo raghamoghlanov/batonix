@@ -49,8 +49,8 @@ Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARC
 | `roles/<id>.md` | role: frontmatter (provider, model, tools, inputs/outputs, template) + agent instructions |
 | `templates/` | artifact templates (`prd`, `ux-spec`, `data-model`, `architecture`, `task`) and shared agent rules (`AGENTS.md`) |
 | `pipelines/default.yaml` | workspace folder, limits, gates, per-role provider/model overrides |
-| `src/orchestrator/graph.ts` | stage order (the LangGraph graph) |
-| `src/orchestrator/*-node.ts` | `role-node.ts` (runs the agent, validation, retries, resume), `gate-node.ts`, `pause-node.ts` |
+| `src/orchestrator/graph/graph.ts` | stage order (the LangGraph graph) |
+| `src/orchestrator/nodes/` | `role-node.ts` (runs the agent, validation, retries, resume), `gate-node.ts`, `pause-node.ts` |
 | `src/adapters/` | the common `AgentAdapter` interface and `claude.ts` |
 
 Product repo: `docs/` (artifacts), `AGENTS.md` (+ `CLAUDE.md` → symlink), `.factory/`

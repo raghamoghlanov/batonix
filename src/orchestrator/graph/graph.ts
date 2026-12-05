@@ -1,9 +1,9 @@
 import { END, START, StateGraph } from "@langchain/langgraph";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
-import type { Project } from "../workspace/project.ts";
-import { makeGateNode } from "./gate-node.ts";
-import { pauseNode } from "./pause-node.ts";
-import { makeRoleNode } from "./role-node.ts";
+import type { Project } from "../../workspace/project.ts";
+import { makeGateNode } from "../nodes/gate-node.ts";
+import { pauseNode } from "../nodes/pause-node.ts";
+import { makeRoleNode } from "../nodes/role-node.ts";
 import { FactoryState, type FactoryStateT } from "./state.ts";
 
 /**

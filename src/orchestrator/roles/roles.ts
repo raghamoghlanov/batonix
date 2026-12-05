@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYamlString } from "yaml";
 import { z } from "zod";
-import type { ProviderId } from "../adapters/types.ts";
-import { FACTORY_ROOT, loadPipelineConfig } from "../config.ts";
-import { FactoryError } from "./errors.ts";
-import { splitFrontmatter } from "./frontmatter.ts";
+import type { ProviderId } from "../../adapters/types.ts";
+import { FACTORY_ROOT, loadPipelineConfig } from "../../config.ts";
+import { splitFrontmatter } from "../artifacts/frontmatter.ts";
+import { FactoryError } from "../errors.ts";
 import { ROLE_IDS, type RoleId } from "./role-ids.ts";
 
 /**

@@ -52,10 +52,10 @@ Layers, top to bottom:
  src/runner.ts ──────────── runs the graph, answers stops (gate / pause)
       │
       ▼
- src/orchestrator/graph.ts  the LangGraph graph: which nodes, where to go next
+ src/orchestrator/graph/ ─── the LangGraph graph: which nodes, where to go next
       │
       ▼
- src/orchestrator/*-node.ts what each node does (role-node, gate-node, pause-node)
+ src/orchestrator/nodes/ ─── what each node does (role-node, gate-node, pause-node)
       │
       ▼
  src/adapters/claude.ts ─── starts `claude -p …` as a child process
@@ -77,17 +77,17 @@ three things do not mix.
 | `src/cli.ts` | Entry point of the `factory` command. Defines the commands (commander) and calls `runner.ts`. |
 | `src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
 | `src/config.ts` | Reads `pipelines/default.yaml`: workspace folder, limits, gates, per-role overrides. |
-| `src/orchestrator/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
-| `src/orchestrator/graph.ts` | The graph itself: nodes, transitions, SQLite. |
-| `src/orchestrator/role-node.ts` | The role node: runs the agent, validates, retries, resumes. The most important file. |
-| `src/orchestrator/gate-node.ts` | The gate node: waits for approve / reject. |
-| `src/orchestrator/pause-node.ts` | The pause node: waits for a human after a rate limit, expired login or block. |
-| `src/orchestrator/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
-| `src/orchestrator/roles.ts` | Loads `roles/<id>.md`: frontmatter + instruction text. |
-| `src/orchestrator/prompts.ts` | Builds the task text for each agent run. |
-| `src/orchestrator/validate.ts` | Checks that an agent's document matches its template. |
-| `src/orchestrator/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
-| `src/orchestrator/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
+| `src/orchestrator/graph/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
+| `src/orchestrator/graph/graph.ts` | The graph itself: nodes, transitions, SQLite. |
+| `src/orchestrator/nodes/role-node.ts` | The role node: runs the agent, validates, retries, resumes. The most important file. |
+| `src/orchestrator/nodes/gate-node.ts` | The gate node: waits for approve / reject. |
+| `src/orchestrator/nodes/pause-node.ts` | The pause node: waits for a human after a rate limit, expired login or block. |
+| `src/orchestrator/roles/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
+| `src/orchestrator/roles/roles.ts` | Loads `roles/<id>.md`: frontmatter + instruction text. |
+| `src/orchestrator/roles/prompts.ts` | Builds the task text for each agent run. |
+| `src/orchestrator/artifacts/validate.ts` | Checks that an agent's document matches its template. |
+| `src/orchestrator/artifacts/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
+| `src/orchestrator/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
 | `src/orchestrator/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `FactoryError`. |
 | `src/orchestrator/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻). |
 | `src/adapters/types.ts` | The shared `AgentAdapter` interface every provider implements. |
@@ -106,17 +106,17 @@ graph TD
   cli --> project[workspace/project.ts]
   cli --> journal[workspace/journal.ts]
   cli --> registry[adapters/registry.ts]
-  runner --> graphts[orchestrator/graph.ts]
-  graphts --> rolenode[orchestrator/role-node.ts]
-  graphts --> gatenode[orchestrator/gate-node.ts]
-  graphts --> pausenode[orchestrator/pause-node.ts]
-  graphts --> state[orchestrator/state.ts]
-  rolenode --> roles[orchestrator/roles.ts]
-  rolenode --> prompts[orchestrator/prompts.ts]
-  rolenode --> validate[orchestrator/validate.ts]
-  rolenode --> tasks[orchestrator/tasks.ts]
+  runner --> graphts[orchestrator/graph/graph.ts]
+  graphts --> rolenode[orchestrator/nodes/role-node.ts]
+  graphts --> gatenode[orchestrator/nodes/gate-node.ts]
+  graphts --> pausenode[orchestrator/nodes/pause-node.ts]
+  graphts --> state[orchestrator/graph/state.ts]
+  rolenode --> roles[orchestrator/roles/roles.ts]
+  rolenode --> prompts[orchestrator/roles/prompts.ts]
+  rolenode --> validate[orchestrator/artifacts/validate.ts]
+  rolenode --> tasks[orchestrator/artifacts/tasks.ts]
   tasks --> validate
-  tasks --> frontmatter[orchestrator/frontmatter.ts]
+  tasks --> frontmatter[orchestrator/artifacts/frontmatter.ts]
   roles --> frontmatter
   rolenode --> progress[orchestrator/progress.ts]
   rolenode --> registry
@@ -286,7 +286,7 @@ const route = (state) => (state.pause ? "await_human" : state.next || END);
   the graph to `await_human`, regardless of `next`.
 - An empty `next` means the end.
 
-This keeps the transition logic next to the node logic (in the `*-node.ts` files), and `graph.ts` stays
+This keeps the transition logic next to the node logic (in the `nodes/*-node.ts` files), and `graph.ts` stays
 a short list of which nodes exist.
 
 `DESTINATIONS` (`[...NODE_NAMES, END]`) lists every name `route` can return. LangGraph needs it to know all possible
@@ -317,7 +317,17 @@ Opens this project's SQLite database, compiles the graph and returns a `config` 
 
 ## 5. The orchestrator/ files one by one
 
-### state.ts
+`src/orchestrator/` is split into folders by what the files are about:
+
+| Folder | Files | About |
+|---|---|---|
+| `graph/` | `graph.ts`, `state.ts` | the LangGraph graph and the state it carries |
+| `nodes/` | `role-node.ts`, `gate-node.ts`, `pause-node.ts` | what each kind of node does |
+| `roles/` | `role-ids.ts`, `roles.ts`, `prompts.ts` | who the agents are and what they are told |
+| `artifacts/` | `validate.ts`, `tasks.ts`, `frontmatter.ts` | checking the documents and task files agents write |
+| (root) | `errors.ts`, `progress.ts` | error classes and terminal output, used everywhere |
+
+### graph/state.ts
 
 Besides `FactoryState` (see section 3), this file has the types for stops:
 
@@ -339,11 +349,11 @@ State fields:
 | `pause` | When not `null`, the graph must go to `await_human`. |
 | `next` | Where to go after the current node. |
 
-### graph.ts
+### graph/graph.ts
 
 See section 4.
 
-### role-node.ts: the role node (`makeRoleNode`)
+### nodes/role-node.ts: the role node (`makeRoleNode`)
 
 `makeRoleNode(roleId, nextNodeOnSuccess)` returns a node function. The node resolves
 everything it needs once (`prepareStage`) and hands it to `runStage`, which reads as a plan:
@@ -406,7 +416,7 @@ Important: the role node **never calls `interrupt()` itself**. When a human is n
 returns `pause: {...}` (built by `pauseStage`), and the router sends the graph to
 `await_human`. That keeps the "wait for a human" logic in one place.
 
-### gate-node.ts: the gate node (`makeGateNode`)
+### nodes/gate-node.ts: the gate node (`makeGateNode`)
 
 1. If the gate is disabled in `pipelines/default.yaml` (`gates: { prd: false }`) → approved
    right away (`autoApprove`, `auto: true`), `next = nextNodeOnApprove`.
@@ -420,7 +430,7 @@ returns `pause: {...}` (built by `pauseStage`), and the router sends the graph t
      the graph goes back to that stage (for `gate_prd` the BA, for `gate_arch` the
      Architect), which gets the comment in its task.
 
-### pause-node.ts: the pause node (`pauseNode`)
+### nodes/pause-node.ts: the pause node (`pauseNode`)
 
 1. Takes `state.pause` and calls `interrupt(pause)`. The graph stops.
 2. After resume:
@@ -429,7 +439,7 @@ returns `pause: {...}` (built by `pauseStage`), and the router sends the graph t
    - in every case `pause = null`, `next = <stage>` → the graph runs the stage node again,
      and it continues the same agent session from the journal.
 
-### roles.ts
+### roles/roles.ts
 
 `loadRole(id)` reads `roles/<id>.md`:
 
@@ -454,13 +464,13 @@ template: prd.md
 - The text after the frontmatter becomes `instructions`, which the agent receives as an
   addition to its system prompt (`--append-system-prompt`).
 
-### role-ids.ts
+### roles/role-ids.ts
 
 `ROLE_IDS` is the list of all roles (`business-analyst`, `designer`, `data-analyst`,
 `architect`, `tech-lead`); `RoleId` is the type "one of them". The test
 `tests/roles.test.ts` checks that the list matches the files in `roles/`.
 
-### prompts.ts
+### roles/prompts.ts
 
 An agent gets its instructions from **four layers**:
 
@@ -482,7 +492,7 @@ An agent gets its instructions from **four layers**:
   and finish".
 - `qualityPrompt(problems)`: to continue a session after failed validation.
 
-### validate.ts
+### artifacts/validate.ts
 
 `validateArtifact(projectDir, outputPath, templatePath)`: a check **without an LLM**:
 
@@ -496,7 +506,7 @@ heading check on the body of every task file.
 Returns a list of problems; an empty list means the document is accepted. The orchestrator
 decides, not the agent: the agent may say "done", but the stage only ends after this check.
 
-### tasks.ts
+### artifacts/tasks.ts
 
 The Tech Lead's output is not one document but a folder: `docs/tasks/T-001.md`,
 `T-002.md`, … Each file has a frontmatter checked with zod:
@@ -526,7 +536,7 @@ stories: [US-003]
 Later steps will read the same files with `parseTask` to pick the next task whose
 dependencies are done.
 
-### frontmatter.ts
+### artifacts/frontmatter.ts
 
 `splitFrontmatter(raw)` returns `{ frontmatter, body }` for a file that starts with a `---`
 block, or `undefined` when there is none.
@@ -891,8 +901,8 @@ Using a QA Engineer who writes a test plan after the Tech Lead as an example:
    `outputs: [docs/05-test-plan.md]`, `template: test-plan.md`, model, tools) +
    instructions.
 2. `templates/test-plan.md`: the `## …` headings the validator will require.
-3. `src/orchestrator/role-ids.ts`: add `"qa"` to `ROLE_IDS`.
-4. `src/orchestrator/graph.ts`:
+3. `src/orchestrator/roles/role-ids.ts`: add `"qa"` to `ROLE_IDS`.
+4. `src/orchestrator/graph/graph.ts`:
    - add `"qa"` (and a gate, if any) to `NODE_NAMES`;
    - `.addNode("qa", makeRoleNode("qa", END))`;
    - change `nextNodeOnApprove: END` to `nextNodeOnApprove: "qa"` on `gate_tasks`;

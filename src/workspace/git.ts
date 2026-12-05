@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import type { RoleId } from "../orchestrator/role-ids.ts";
+import type { RoleId } from "../orchestrator/roles/role-ids.ts";
 
 /** Agents commit under their role so `git log` shows who did what. */
 export interface Author {

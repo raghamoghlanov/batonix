@@ -2,8 +2,8 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FACTORY_ROOT } from "../src/config.ts";
-import { isRoleId, ROLE_IDS } from "../src/orchestrator/role-ids.ts";
-import { loadRole } from "../src/orchestrator/roles.ts";
+import { isRoleId, ROLE_IDS } from "../src/orchestrator/roles/role-ids.ts";
+import { loadRole } from "../src/orchestrator/roles/roles.ts";
 
 describe("roles", () => {
   it("ROLE_IDS matches the files in roles/", () => {

@@ -1,5 +1,5 @@
 import type { FactoryError } from "../orchestrator/errors.ts";
-import type { RoleId } from "../orchestrator/role-ids.ts";
+import type { RoleId } from "../orchestrator/roles/role-ids.ts";
 
 /**
  * The one interface the orchestrator knows. Each agent CLI (Claude Code now,

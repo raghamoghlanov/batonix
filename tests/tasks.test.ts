@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FACTORY_ROOT } from "../src/config.ts";
-import { findDependencyCycle, parseTask, validateTaskFolder } from "../src/orchestrator/tasks.ts";
+import {
+  findDependencyCycle,
+  parseTask,
+  validateTaskFolder,
+} from "../src/orchestrator/artifacts/tasks.ts";
 
 const TEMPLATE = join(FACTORY_ROOT, "templates", "task.md");
 

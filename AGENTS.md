@@ -20,7 +20,7 @@ changing `src/orchestrator/` or `src/runner.ts`.
 |---|---|
 | `src/cli.ts` | Entry point of the `factory` command |
 | `src/runner.ts` | Drives the graph and answers gates and pauses |
-| `src/orchestrator/` | Graph, nodes, state, roles, prompts, validation, errors, progress output |
+| `src/orchestrator/` | `graph/` (graph, state), `nodes/` (role, gate, pause), `roles/` (role ids, loading, prompts), `artifacts/` (validation, task files, frontmatter), `errors.ts`, `progress.ts` |
 | `src/adapters/` | `AgentAdapter` interface and one file per agent CLI |
 | `src/workspace/` | Product repo, git helpers, stage journal |
 | `roles/` | One markdown file per role: frontmatter + agent instructions |
@@ -68,7 +68,7 @@ The code must be easy to read top to bottom by a human.
 - `strict` mode; no `any` (use `unknown` and narrow, or a precise type).
 - Only erasable syntax (`erasableSyntaxOnly`): no `enum`, `namespace` or constructor
   parameter properties. For a closed set of values use an `as const` array and a union
-  type (see `src/orchestrator/role-ids.ts`).
+  type (see `src/orchestrator/roles/role-ids.ts`).
 - Import local files with the `.ts` extension: `import { x } from "./x.ts"`.
 - Use `import type` for type-only imports.
 - Role ids are `RoleId`, never a plain `string`. A new role needs both `roles/<id>.md`

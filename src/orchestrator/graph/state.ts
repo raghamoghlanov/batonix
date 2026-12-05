@@ -1,5 +1,5 @@
 import { Annotation } from "@langchain/langgraph";
-import type { RoleId } from "./role-ids.ts";
+import type { RoleId } from "../roles/role-ids.ts";
 
 export type StageStatus = "done" | "paused" | "blocked";
 

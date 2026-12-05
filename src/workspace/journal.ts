@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactoryErrorInfo } from "../orchestrator/errors.ts";
-import type { RoleId } from "../orchestrator/role-ids.ts";
+import type { RoleId } from "../orchestrator/roles/role-ids.ts";
 import type { Project } from "./project.ts";
 
 /**

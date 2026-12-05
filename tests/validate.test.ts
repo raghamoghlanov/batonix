@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { validateArtifact } from "../src/orchestrator/validate.ts";
+import { validateArtifact } from "../src/orchestrator/artifacts/validate.ts";
 
 function setup(output: string | undefined) {
   const dir = mkdtempSync(join(tmpdir(), "factory-validate-"));

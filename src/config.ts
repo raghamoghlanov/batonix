@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse as parseYamlString } from "yaml";
 import { z } from "zod";
-import { ROLE_IDS } from "./orchestrator/role-ids.ts";
+import { ROLE_IDS } from "./orchestrator/roles/role-ids.ts";
 
 /** Root of the factory repo (roles/, templates/, pipelines/ live here). */
 export const FACTORY_ROOT = resolve(import.meta.dirname, "..");

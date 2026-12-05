@@ -1,21 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { getAdapter } from "../adapters/registry.ts";
-import type { AgentAdapter, AgentTask } from "../adapters/types.ts";
-import { loadPipelineConfig } from "../config.ts";
-import { commitAll, headSha, resetTo, roleAuthor } from "../workspace/git.ts";
-import { Journal, type JournalEntry } from "../workspace/journal.ts";
-import { type Project, projectAt } from "../workspace/project.ts";
-import { FactoryError, formatResetTime } from "./errors.ts";
-import type { NextNode } from "./graph.ts";
-import { progress } from "./progress.ts";
-import { interruptedPrompt, qualityPrompt, taskPrompt } from "./prompts.ts";
-import type { RoleId } from "./role-ids.ts";
-import { loadRole, type RoleSpec } from "./roles.ts";
-import type { FactoryStateT, FactoryUpdate, PauseInfo } from "./state.ts";
-import { validateTaskFolder } from "./tasks.ts";
-import { validateArtifact } from "./validate.ts";
+import { getAdapter } from "../../adapters/registry.ts";
+import type { AgentAdapter, AgentTask } from "../../adapters/types.ts";
+import { loadPipelineConfig } from "../../config.ts";
+import { commitAll, headSha, resetTo, roleAuthor } from "../../workspace/git.ts";
+import { Journal, type JournalEntry } from "../../workspace/journal.ts";
+import { type Project, projectAt } from "../../workspace/project.ts";
+import { validateTaskFolder } from "../artifacts/tasks.ts";
+import { validateArtifact } from "../artifacts/validate.ts";
+import { FactoryError, formatResetTime } from "../errors.ts";
+import type { NextNode } from "../graph/graph.ts";
+import type { FactoryStateT, FactoryUpdate, PauseInfo } from "../graph/state.ts";
+import { progress } from "../progress.ts";
+import { interruptedPrompt, qualityPrompt, taskPrompt } from "../roles/prompts.ts";
+import type { RoleId } from "../roles/role-ids.ts";
+import { loadRole, type RoleSpec } from "../roles/roles.ts";
 
 const BACKOFF_SECONDS = [5, 20, 60];
 

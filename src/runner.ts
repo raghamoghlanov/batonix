@@ -3,15 +3,15 @@ import { join } from "node:path";
 import { createInterface, type Interface } from "node:readline/promises";
 import { Command } from "@langchain/langgraph";
 import { FactoryError, formatResetTime } from "./orchestrator/errors.ts";
-import { openGraph } from "./orchestrator/graph.ts";
-import { bold, cyan, dim, green, progress, red, yellow } from "./orchestrator/progress.ts";
+import { openGraph } from "./orchestrator/graph/graph.ts";
 import type {
   GateAnswer,
   GatePayload,
   InterruptPayload,
   PauseAnswer,
   PauseInfo,
-} from "./orchestrator/state.ts";
+} from "./orchestrator/graph/state.ts";
+import { bold, cyan, dim, green, progress, red, yellow } from "./orchestrator/progress.ts";
 import type { Project } from "./workspace/project.ts";
 
 type ResumeValue = GateAnswer | PauseAnswer;

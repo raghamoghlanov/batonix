@@ -1,10 +1,10 @@
 import { interrupt } from "@langchain/langgraph";
-import { gateEnabled } from "../config.ts";
-import { commitAll } from "../workspace/git.ts";
-import { projectAt } from "../workspace/project.ts";
-import type { NextNode } from "./graph.ts";
-import type { RoleId } from "./role-ids.ts";
-import type { FactoryStateT, FactoryUpdate, GateAnswer, GatePayload } from "./state.ts";
+import { gateEnabled } from "../../config.ts";
+import { commitAll } from "../../workspace/git.ts";
+import { projectAt } from "../../workspace/project.ts";
+import type { NextNode } from "../graph/graph.ts";
+import type { FactoryStateT, FactoryUpdate, GateAnswer, GatePayload } from "../graph/state.ts";
+import type { RoleId } from "../roles/role-ids.ts";
 
 export interface Gate {
   id: string;
