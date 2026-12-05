@@ -1,0 +1,767 @@
+# How the factory works (state: step 1)
+
+This document describes how the code works **today**: idea → the Business Analyst writes a
+PRD → a human approves it or sends it back for rework → end. Everything else (Architect,
+Tech Lead, developers…) will be added in the same places described below.
+
+Contents:
+
+1. [The big picture](#1-the-big-picture)
+2. [File map](#2-file-map)
+3. [LangGraph in 10 minutes](#3-langgraph-in-10-minutes)
+4. [Our graph](#4-our-graph-graphts)
+5. [The orchestrator/ files one by one](#5-the-orchestrator-files-one-by-one)
+6. [runner.ts: what drives the graph](#6-runnerts-what-drives-the-graph)
+7. [cli.ts: commands](#7-clits-commands)
+8. [Adapters: how an agent is launched](#8-adapters-how-an-agent-is-launched)
+9. [workspace/: product repo, git, journal](#9-workspace-product-repo-git-journal)
+10. [End-to-end: `factory run`](#10-end-to-end-factory-run)
+11. [Failures and resume](#11-failures-and-resume)
+12. [What is on disk](#12-what-is-on-disk)
+13. [How to add a new stage](#13-how-to-add-a-new-stage)
+
+---
+
+## 1. The big picture
+
+There are **two repositories**:
+
+- **The factory repo** (this one). It holds the orchestrator code, the role descriptions
+  (`roles/`), the document templates (`templates/`) and the settings
+  (`pipelines/default.yaml`).
+- **A product repo**. Created by `factory run` in `~/factory-workspace/<name>`, one per idea.
+  Agents write documents and code there, and the factory keeps its own state in the
+  `.factory/` folder.
+
+Layers, top to bottom:
+
+```
+ You in a terminal
+      │  factory run / approve / reject / resume / status …
+      ▼
+ src/cli.ts ─────────────── parses the command, finds the project
+      │
+      ▼
+ src/runner.ts ──────────── runs the graph, answers stops (gate / pause)
+      │
+      ▼
+ src/orchestrator/graph.ts  the LangGraph graph: which nodes, where to go next
+      │
+      ▼
+ src/orchestrator/nodes.ts  what each node does (run a role, gate, pause)
+      │
+      ▼
+ src/adapters/claude.ts ─── starts `claude -p …` as a child process
+      │
+      ▼
+ Claude Code (on a subscription) writes files in the product repo
+```
+
+The main idea: **the graph sets the order of work**, **what an agent does** is described in
+`roles/<id>.md`, and **how to launch a particular CLI** is known only to its adapter. These
+three things do not mix.
+
+---
+
+## 2. File map
+
+| File | Responsible for |
+|---|---|
+| `src/cli.ts` | Entry point of the `factory` command. Defines the commands (commander) and calls `runner.ts`. |
+| `src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
+| `src/config.ts` | Reads `pipelines/default.yaml`: workspace folder, limits, gates, per-role overrides. |
+| `src/orchestrator/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
+| `src/orchestrator/graph.ts` | The graph itself: nodes, transitions, SQLite. |
+| `src/orchestrator/nodes.ts` | Node logic: role node, gate node, pause node. The most important file. |
+| `src/orchestrator/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
+| `src/orchestrator/roles.ts` | Loads `roles/<id>.md`: frontmatter + instruction text. |
+| `src/orchestrator/prompts.ts` | Builds the task text for each agent run. |
+| `src/orchestrator/validate.ts` | Checks that an agent's document matches its template. |
+| `src/orchestrator/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `FactoryError`. |
+| `src/orchestrator/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻). |
+| `src/adapters/types.ts` | The shared `AgentAdapter` interface every provider implements. |
+| `src/adapters/claude.ts` | The Claude Code implementation. |
+| `src/adapters/registry.ts` | Map of "provider id → adapter". |
+| `src/adapters/env.ts` | Strips API keys from the agent's environment; a command-running helper. |
+| `src/workspace/project.ts` | Creating and finding product repos. |
+| `src/workspace/git.ts` | git wrappers: commit, reset, HEAD. |
+| `src/workspace/journal.ts` | Stage journal (`.factory/journal.json`) for resuming in the middle of a stage. |
+
+Who imports whom (arrow = "uses"):
+
+```mermaid
+graph TD
+  cli[cli.ts] --> runner[runner.ts]
+  cli --> project[workspace/project.ts]
+  cli --> journal[workspace/journal.ts]
+  cli --> registry[adapters/registry.ts]
+  runner --> graphts[orchestrator/graph.ts]
+  graphts --> nodes[orchestrator/nodes.ts]
+  graphts --> state[orchestrator/state.ts]
+  nodes --> roles[orchestrator/roles.ts]
+  nodes --> prompts[orchestrator/prompts.ts]
+  nodes --> validate[orchestrator/validate.ts]
+  nodes --> progress[orchestrator/progress.ts]
+  nodes --> registry
+  nodes --> journal
+  nodes --> git[workspace/git.ts]
+  registry --> claude[adapters/claude.ts]
+  claude --> env[adapters/env.ts]
+  roles --> config[config.ts]
+```
+
+---
+
+## 3. LangGraph in 10 minutes
+
+LangGraph is a library that runs a **state graph** (a state machine). Instead of writing
+`await ba(); await gate(); await architect();` in a row, we describe nodes and transitions,
+and LangGraph runs them and **saves the state after every step**. That is why the process
+can be killed at any moment and continued from the same place, or stopped to wait for a
+human for as long as needed.
+
+### State
+
+The object the graph carries from node to node. Defined with `Annotation.Root`:
+
+```ts
+// state.ts
+export const FactoryState = Annotation.Root({
+  projectDir: Annotation<string>,
+  stages:   Annotation<Record<string, StageStatus>>({ reducer: merge, default: () => ({}) }),
+  gates:    Annotation<Record<string, GateRecord>>({ reducer: merge, default: () => ({}) }),
+  feedback: Annotation<Record<string, string>>({ reducer: merge, default: () => ({}) }),
+  pause:    Annotation<PauseInfo | null>({ reducer: (_a, b) => b, default: () => null }),
+  next:     Annotation<string>({ reducer: (_a, b) => b, default: () => "" }),
+});
+```
+
+A **reducer** is the rule for combining a field's old value with what a node returned:
+
+- `merge` combines objects: `{ "business-analyst": "done" }` is added to the existing
+  entries instead of replacing them.
+- `(_a, b) => b` simply replaces the value.
+
+### Node
+
+A node is an **ordinary function**: it receives the current state, does some work and
+returns a **partial update** of the state (only the fields that changed):
+
+```ts
+(state) => {
+  // ...work...
+  return { stages: { "business-analyst": "done" }, next: "gate_prd" };
+}
+```
+
+LangGraph applies the reducers to the returned fields and gets the new state.
+
+### Edge
+
+Says which node runs next:
+
+- **Plain** `addEdge(A, B)`: after A, always B. We have one: `START → business-analyst`.
+- **Conditional** `addConditionalEdges(A, router, destinations)`: after A, the function
+  `router(state)` is called and returns the name of the next node. `destinations` lists every
+  possible answer (LangGraph needs it to validate the graph and to draw it).
+- `START` and `END` are special pseudo-nodes: the beginning and the end.
+
+### Compile, checkpointer, thread_id
+
+```ts
+const graph = new StateGraph(FactoryState).addNode(...).addEdge(...).compile({ checkpointer });
+await graph.invoke(input, { configurable: { thread_id: "habit-tracker" } });
+```
+
+- `compile()` turns the description into a runnable graph.
+- The **checkpointer** is where the state is saved after each step. Ours is `SqliteSaver`,
+  file `<product repo>/.factory/checkpoints.db`.
+- **thread_id** is the name of a run. One project = one thread (`thread_id` = project name).
+  LangGraph uses it to find the saved state.
+
+### invoke and what to pass in
+
+`graph.invoke(input, config)` runs the graph until it reaches `END` or an `interrupt()`.
+What goes into `input`:
+
+| `input` | Meaning |
+|---|---|
+| `{ projectDir: "…" }` | Start a new run with this initial state. |
+| `null` | Continue from the last saved step (for example after the process crashed). |
+| `new Command({ resume: answer })` | Continue a graph that is stopped at `interrupt()`, passing it the human's answer. |
+
+### interrupt(): stop and wait for a human
+
+A node can call `interrupt(payload)`. What happens:
+
+1. LangGraph saves a checkpoint and **stops the graph**. `invoke` returns. The `payload` is
+   stored in the state; the CLI reads it later (`inspect()`).
+2. The process may exit. The state is in SQLite.
+3. Later someone calls `invoke(new Command({ resume: answer }), config)`.
+4. LangGraph **runs the same node again from its very beginning**. This time `interrupt()`
+   does not stop the graph: it **returns `answer`**, and the node carries on.
+
+Point 4 matters: the node's code **before** `interrupt()` runs twice. So it must only contain
+things that are safe to repeat (in our case, building the `payload`).
+
+### getState: see where the graph is
+
+`graph.getState(config)` returns a snapshot: the state values, the list of nodes still to run
+(`snapshot.next`) and pending interrupts (`snapshot.tasks[].interrupts`). Used by
+`factory status`, `approve` and `resume`.
+
+---
+
+## 4. Our graph (`graph.ts`)
+
+```mermaid
+graph LR
+  START((START)) --> BA[business-analyst]
+  BA -- "next = gate_prd" --> GATE[gate_prd]
+  BA -- "pause != null" --> WAIT[await_human]
+  GATE -- "approve: next = END" --> END((END))
+  GATE -- "reject: next = business-analyst" --> BA
+  WAIT -- "next = stage" --> BA
+  WAIT -- "abort" --> END
+```
+
+Three nodes:
+
+| Node | Created by | What it does |
+|---|---|---|
+| `business-analyst` | `makeRoleNode("business-analyst", "gate_prd")` | Runs the BA agent, validates the PRD, commits. On success says "next: `gate_prd`". |
+| `gate_prd` | `makeGateNode({ id: "prd", stage: "business-analyst", … })` | Stops the graph and waits for approve/reject. |
+| `await_human` | `pauseNode` | The shared stop when a stage needs a human: subscription limit, login needed, stage blocked. |
+
+### How the next node is chosen
+
+Instead of separate logic on every edge, there is **one router** for all nodes:
+
+```ts
+const route = (state) => (state.pause ? "await_human" : state.next || END);
+```
+
+- Each node writes the `next` field itself: where to go after it.
+- If a node returned `pause` (something went wrong and a human is needed), the router sends
+  the graph to `await_human`, regardless of `next`.
+- An empty `next` means the end.
+
+This keeps the transition logic next to the node logic (in `nodes.ts`), and `graph.ts` stays
+a short list of which nodes exist.
+
+`DESTINATIONS` lists every name `route` can return. LangGraph needs it to know all possible
+transitions in advance.
+
+### Why the edges come after the nodes
+
+The builder calls only collect a description; nothing runs until `invoke`. At runtime their
+order would not matter, but in TypeScript it does: `addNode` returns a graph whose **type**
+knows the new node's name, and `addEdge` / `addConditionalEdges` check names against that
+type. So all nodes are added first, then the edges, starting with the entry edge from `START`.
+
+### openGraph
+
+```ts
+export function openGraph(project) {
+  const checkpointer = SqliteSaver.fromConnString(project.dbPath);
+  const graph = buildGraph().compile({ checkpointer });
+  return { graph, config: { configurable: { thread_id: project.threadId } }, close: … };
+}
+```
+
+Opens this project's SQLite database, compiles the graph and returns a `config` with the
+`thread_id`. Every `openGraph` call must end with `close()` (close the database);
+`runner.ts` does it in `finally`.
+
+---
+
+## 5. The orchestrator/ files one by one
+
+### state.ts
+
+Besides `FactoryState` (see section 3), this file has the types for stops:
+
+- `PauseInfo`: why a stage stopped. `kind` = `rate_limit` | `auth` | `blocked`, which stage,
+  a message, when the limit resets, a hint, the list of validation problems.
+- `GatePayload`: what to show at a gate: gate id, stage, files to review.
+- `InterruptPayload = GatePayload | PauseInfo`: what a node passes to `interrupt()`.
+- `GateAnswer` (`approve` / `reject` + comment) and `PauseAnswer`
+  (`continue` / `retry` / `abort`): the human's answers, delivered via `Command({ resume })`.
+
+State fields:
+
+| Field | Holds |
+|---|---|
+| `projectDir` | Path to the product repo. Set once by `factory run`. |
+| `stages` | Status of each stage: `done` / `paused` / `blocked`. |
+| `gates` | Gate decisions: `approved` / `rejected`, comment, time. |
+| `feedback` | A comment for the next run of a stage (for example a rejection text). |
+| `pause` | When not `null`, the graph must go to `await_human`. |
+| `next` | Where to go after the current node. |
+
+### graph.ts
+
+See section 4.
+
+### nodes.ts: the role node (`makeRoleNode`)
+
+`makeRoleNode(roleId, nextStateOnSuccess)` returns a node function. Inside is a loop of
+attempts.
+
+**Preparation:**
+
+1. `loadRole(roleId)` reads `roles/business-analyst.md` (model, tools, inputs/outputs,
+   template, limits, instruction text).
+2. `getAdapter(role.provider)` picks the adapter (always Claude for now).
+3. Reads the stage's journal entry (`journal.get(roleId)`):
+   - an entry with `status: "running"` exists → the previous run of this stage did not
+     finish (the process was killed, or there was a pause). Mode `interrupted` or `quality`,
+     **same agent session**;
+   - otherwise → a new entry: new `sessionId` (UUID), `headBefore` = current git HEAD,
+     attempt 1. Mode `fresh`.
+
+**The attempt loop:**
+
+```
+while true:
+  more attempts than max_attempts?        → return pause(blocked)
+  resume = has the CLI already created the session?
+  prompt = fresh       → taskPrompt(...)        the full task
+           quality     → qualityPrompt(...)     "this failed validation, fix it"
+           interrupted → interruptedPrompt()    "you were interrupted, finish the job"
+  run the adapter, read events:
+     session      → journal: sessionStarted = true
+     tool         → print ▸ Write docs/01-prd.md
+     done / error → remember it
+  on error:
+     RateLimit         → return pause(rate_limit)
+     AuthExpired       → return pause(auth)
+     Fatal             → throw (the graph stops)
+     session not found → git reset to headBefore, new session, start over
+     other Transient   → wait 5/20/60 s and retry (up to transient_retries times),
+                         then pause(blocked)
+  when the agent says "done":
+     validateArtifact(...) for every output file
+     no problems → git commit as factory/business-analyst,
+                   journal: done, return { stages: done, next: nextStateOnSuccess }
+     problems    → attempt + 1, mode quality, next iteration
+```
+
+Important: the role node **never calls `interrupt()` itself**. When a human is needed it
+returns `pause: {...}`, and the router sends the graph to `await_human`. That keeps the
+"wait for a human" logic in one place.
+
+### nodes.ts: the gate node (`makeGateNode`)
+
+1. If the gate is disabled in `pipelines/default.yaml` (`gates: { prd: false }`) → approved
+   right away (`auto: true`), `next = onApprove`.
+2. Otherwise `interrupt(payload)`: the graph stops, the CLI shows the files and waits for a
+   decision.
+3. After resume (the node runs again and `interrupt()` returns the answer):
+   - it commits whatever the human edited by hand as `gate(prd): customer edits`;
+   - `approve` → `next = onApprove` (currently `END`);
+   - `reject` → stores the comment in `feedback["business-analyst"]` and sets
+     `next = "business-analyst"`: the graph goes back to the BA, who gets the comment in its
+     task.
+
+### nodes.ts: the pause node (`pauseNode`)
+
+1. Takes `state.pause` and calls `interrupt(pause)`. The graph stops.
+2. After resume:
+   - `abort` → end of the graph;
+   - `retry` on a blocked stage → the journal resets the attempts to 1;
+   - in every case `pause = null`, `next = <stage>` → the graph runs the stage node again,
+     and it continues the same agent session from the journal.
+
+### roles.ts
+
+`loadRole(id)` reads `roles/<id>.md`:
+
+```markdown
+---
+id: business-analyst
+model: opus
+allowed_tools: [Read, Write, Edit, Glob, Grep]
+inputs: [docs/00-idea.md]
+outputs: [docs/01-prd.md]
+template: prd.md
+---
+# Role: Business Analyst
+…instructions for the agent…
+```
+
+- The frontmatter (between the `---` lines) is checked with a zod schema; `id` must match
+  the file name.
+- Overrides from `pipelines/default.yaml` → `roles:` are applied on top (for example a
+  different model).
+- The text after the frontmatter becomes `instructions`, which the agent receives as an
+  addition to its system prompt (`--append-system-prompt`).
+
+### role-ids.ts
+
+`ROLE_IDS` is the list of all roles; `RoleId` is the type "one of them". The test
+`tests/roles.test.ts` checks that the list matches the files in `roles/`.
+
+### prompts.ts
+
+An agent gets its instructions from **four layers**:
+
+| Layer | Where | How it reaches the agent |
+|---|---|---|
+| 1. Shared project rules | `AGENTS.md` in the product repo (`CLAUDE.md` links to it) | Claude Code reads `CLAUDE.md` by itself |
+| 2. Role | `roles/<id>.md` | `--append-system-prompt` |
+| 3. Document template | `.factory/templates/prd.md` | the task asks the agent to read it |
+| 4. Task for this run | `prompts.ts` | `-p "<text>"` |
+
+`prompts.ts` is layer 4:
+
+- `taskPrompt(role, { feedback, problems })`: the full task. Which files to read, which to
+  create, which template to follow; the customer's comment after a rejection; the problems
+  from the last validation.
+- `interruptedPrompt()`: to continue a session after a failure: "check what is already done
+  and finish".
+- `qualityPrompt(problems)`: to continue a session after failed validation.
+
+### validate.ts
+
+`validateArtifact(projectDir, outputPath, templatePath)`: a check **without an LLM**:
+
+- the file exists and has at least 50 characters;
+- every `## …` heading of the template is present in the document;
+- every such heading has some text under it (`<!-- … -->` hints do not count).
+
+Returns a list of problems; an empty list means the document is accepted. The orchestrator
+decides, not the agent: the agent may say "done", but the stage only ends after this check.
+
+### errors.ts
+
+The error classes the orchestrator reacts to. Each adapter maps its CLI's errors onto these
+classes, so the graph treats every provider the same way:
+
+| Class | Example | Reaction (in `nodes.ts`) |
+|---|---|---|
+| `RateLimit` | subscription limit used up | pause until the window resets |
+| `AuthExpired` | `/login` needed | pause with a hint on how to log in |
+| `Transient` | network, CLI crash, timeout | retry after waiting 5 / 20 / 60 s |
+| `Transient` + `session_not_found` | the CLI does not remember the session | git reset to `headBefore` and a new session |
+| `Fatal` | CLI missing, bad flags | the graph stops with an error |
+
+`QualityFail` and `Exhausted` are declared for completeness but never thrown: failed
+validation is handled directly in the node's loop, and exhausted attempts become
+`pause(blocked)`.
+
+`FactoryError` is the exception class with the fields `kind`, `resetsAt`, `hint`, `code`.
+`formatResetTime()` turns the limit's unix reset time into `HH:MM`.
+
+### progress.ts
+
+Terminal output only:
+
+| Method | Output |
+|---|---|
+| `stageStart` | `◐ business-analyst   claude/opus` |
+| `agentEvent` | `    ▸ Write docs/01-prd.md` (the agent's tool calls), limit warnings |
+| `stageDone` | `✔ business-analyst   claude/opus  1m23s  docs/01-prd.md` |
+| `retry` | `  ↻ business-analyst: validation failed: …` |
+| `error` | `✘ …` |
+
+Colors are used only when the output goes to a terminal (`process.stdout.isTTY`).
+
+---
+
+## 6. runner.ts: what drives the graph
+
+The link between the CLI and the graph.
+
+### inspect(project)
+
+Opens the graph, calls `getState` and returns:
+
+- `snapshot`: the state and `snapshot.next` (which nodes still have to run);
+- `interrupt`: the payload, if the graph is stopped at `interrupt()` (gate or pause);
+- `started`: whether there has been at least one checkpoint.
+
+### drive(project, input)
+
+The main loop:
+
+```
+repeat:
+  open the graph, graph.invoke(input)   ← the graph runs until END or an interrupt
+     exception → print the error and "State saved. After fixing: factory resume", exit
+  inspect()
+  no interrupt   → the graph reached the end → "Pipeline finished", exit
+  an interrupt   → handleInterrupt():
+     no answer (non-interactive mode or [q]uit) → exit, the graph waits in SQLite
+     an answer  → input = new Command({ resume: answer }), next iteration
+```
+
+### handleInterrupt → askGate / askPause
+
+- **Gate** in a terminal: `[a]pprove [e]dit [r]eject [q]uit`. `e` opens the document in
+  `$VISUAL` / `$EDITOR` / `vi`. When stdin is not a terminal (script, CI) it prints the
+  `factory approve` / `factory reject` commands and exits.
+- **Pause** `rate_limit` / `auth`: under `factory resume` (`autoContinue: true`) it answers
+  `continue` right away; otherwise it prints what to do and exits.
+- **Pause** `blocked`: under `factory resume` it answers `retry` (fresh attempts); in a
+  terminal it asks `[r]etry [a]bort [q]uit`.
+
+---
+
+## 7. cli.ts: commands
+
+`cli.ts` is the entry point of the `factory` command
+(`package.json` → `"bin": { "factory": "src/cli.ts" }`). The `commander` library parses the
+arguments and calls the right handler.
+
+| Command | What it calls |
+|---|---|
+| `factory run <idea.md> [-n name] [-w folder]` | `initProject()` creates the product repo → `drive(project, { projectDir })`, a new graph run. |
+| `factory status [project]` | `inspect()` + the journal. Prints the stages, gate decisions and where the graph is waiting. |
+| `factory approve [project]` | Checks the graph is stopped at a gate → `drive(project, Command({ resume: { decision: "approve" } }))`. |
+| `factory reject [project] -m "…"` | The same with `decision: "reject"` and the comment. |
+| `factory resume [project]` | Looks at `inspect()` and picks a case (see below). |
+| `factory abort [project]` | Only for a pause or block: `Command({ resume: { action: "abort" } })`. |
+| `factory logs <role> [project]` | Reads `.factory/runs/<role>.jsonl` (Claude's raw output) and prints the tool calls and text. |
+| `factory doctor` | Calls `doctor()` on every adapter: CLI installed, no API key set. |
+
+`resume` handles four cases:
+
+```ts
+if (!started)              // project created, but the graph died before its first checkpoint
+  drive(project, { projectDir });          // start over
+else if (interrupt)        // the graph is stopped at a gate or pause
+  answer = handleInterrupt(..., { autoContinue: true });
+  drive(project, new Command({ resume: answer }));
+else if (snapshot.next.length > 0)  // the process was killed in the middle of a node
+  drive(project, null);                    // continue from the last checkpoint
+else
+  "Pipeline already finished."
+```
+
+`[project]` is always optional: `resolveProject()` looks for it as a path, as a name in the
+workspace and in the current folder; if the workspace has a single project, it takes that one.
+
+`FactoryError`s are caught at the end of the file and printed as `✘ message` with exit code 1.
+
+---
+
+## 8. Adapters: how an agent is launched
+
+### types.ts: the shared interface
+
+```ts
+interface AgentAdapter {
+  id: "claude" | "codex" | "gemini";
+  capabilities: { resume: boolean };   // can it continue a session
+  loginHint: string;                    // what to tell the human when the login expired
+  doctor(): Promise<DoctorCheck[]>;
+  run(task: AgentTask): AsyncIterable<AgentEvent>;
+}
+```
+
+`run()` receives an `AgentTask` (folder, task, role instructions, model, tools, timeout,
+session id, `resume`) and yields a stream of **normalized events**:
+`session`, `tool`, `text`, `rate_limit`, `done`, `error`. The role node knows only these
+events and does not know which CLI is underneath.
+
+### claude.ts: the Claude Code implementation
+
+`buildArgs()` builds the command:
+
+```
+claude -p "<task>"
+  --output-format stream-json --verbose     # line-by-line JSON events
+  --append-system-prompt "<role instructions>"
+  --permission-mode dontAsk                 # anything not allowed is denied, no prompts
+  --model opus
+  --tools Read,Write,Edit,Glob,Grep         # which tools the agent can see at all
+  --allowedTools Read,Write,Edit,Glob,Grep  # which ones run without a permission prompt
+  --session-id <uuid>   or   --resume <uuid>
+```
+
+`--session-id` lets us **choose the session id up front**, so resuming does not depend on
+parsing anything from the output: the id is already in the journal.
+
+`run()`:
+
+1. Starts `claude` as a child process with an environment without API keys (`childEnv()`).
+2. Reads stdout line by line and appends every line to `.factory/runs/<role>.jsonl`.
+3. `parseClaudeEvent()` turns lines into events (`system/init` → `session`,
+   `tool_use` → `tool`, `rate_limit_event` → `rate_limit`).
+4. Timeout → `SIGTERM` and `Transient(timeout)`.
+5. At the end: a successful `result` → `done`; otherwise `classifyClaudeFailure()` decides the
+   class (`RateLimit`, `AuthExpired`, …) from the error text and the last `rate_limit_event`.
+
+### registry.ts
+
+`{ claude: new ClaudeAdapter() }`. `getAdapter("codex")` currently throws `Fatal`
+"provider is not connected yet".
+
+### env.ts
+
+`childEnv()` removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and similar. If such a key were in
+the environment, the CLI would switch from the subscription to pay-per-use API billing; we
+never allow that.
+
+---
+
+## 9. workspace/: product repo, git, journal
+
+### project.ts
+
+- `initProject(idea, { name, workspace })` creates the product repo: `git init`,
+  `docs/00-idea.md` (a copy of the idea), `AGENTS.md` + the `CLAUDE.md` link, `.gitignore`
+  (which contains `.factory/`), copies the templates into `.factory/templates/`, makes the
+  first commit.
+- `resolveProject(arg)` finds a project from the CLI argument.
+- `Project` holds the paths: `dir`, `factoryDir` (`.factory`), `dbPath` (`checkpoints.db`),
+  `threadId`.
+
+### git.ts
+
+- `commitAll(dir, message, author)`: `git add -A` + commit. The author is
+  `factory/<role>`, so `git log` shows which agent did what.
+- `headSha()`: the current commit (saved as `headBefore` before a stage).
+- `resetTo(dir, sha)`: `git reset --hard` + `git clean -fd`, rolls back a stage's unfinished
+  work.
+
+### journal.ts
+
+The file `.factory/journal.json`, one entry per stage:
+
+```json
+{
+  "business-analyst": {
+    "status": "running",
+    "sessionId": "00d967fa-…",
+    "sessionStarted": true,
+    "headBefore": "094b18b…",
+    "attempt": 1,
+    "transientRetries": 0,
+    "updatedAt": "2026-12-05T…"
+  }
+}
+```
+
+Why it is needed when LangGraph already has checkpoints: see section 11.
+
+---
+
+## 10. End-to-end: `factory run`
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant CLI as cli.ts
+  participant R as runner.ts
+  participant G as LangGraph + SQLite
+  participant BA as business-analyst node
+  participant C as claude.ts → claude -p
+  participant Gate as gate_prd node
+
+  You->>CLI: factory run idea.md
+  CLI->>CLI: initProject(): git init, docs/00-idea.md, AGENTS.md
+  CLI->>R: drive(project, { projectDir })
+  R->>G: graph.invoke({ projectDir })
+  G->>BA: START → business-analyst
+  BA->>BA: journal: new entry, sessionId, headBefore
+  BA->>C: adapter.run(task)
+  C-->>BA: events session, tool…, done
+  BA->>BA: validateArtifact(docs/01-prd.md): ok
+  BA->>BA: git commit (factory/business-analyst)
+  BA-->>G: { stages: done, next: "gate_prd" } → checkpoint
+  G->>Gate: route() → gate_prd
+  Gate->>G: interrupt({ kind: "gate", … }) → checkpoint, stop
+  G-->>R: invoke returned
+  R->>G: inspect(): there is an interrupt (gate)
+  R->>You: GATE prd … [a]pprove [e]dit [r]eject [q]uit
+  You->>R: r + "add a story about X"
+  R->>G: invoke(Command({ resume: { decision: "reject", comment } }))
+  G->>Gate: gate_prd again, interrupt() returns the answer
+  Gate-->>G: { feedback: {BA: "…"}, next: "business-analyst" }
+  G->>BA: BA again, the comment is in its task
+  Note over BA,Gate: …PRD revised, gate again…
+  You->>R: a
+  Gate-->>G: { next: END }
+  R->>You: Pipeline finished
+```
+
+If you pressed `[q]uit` or ran it outside a terminal, the process exits and the graph waits
+at the gate in SQLite. Later `factory approve` / `factory reject -m "…"` / `factory resume`
+continue from there.
+
+---
+
+## 11. Failures and resume
+
+Why there are two levels:
+
+- **LangGraph saves a checkpoint only between nodes.** The BA node runs for several minutes.
+  If the process is killed in the middle of it, SQLite holds the state "before BA", and the
+  graph runs BA again.
+- To **avoid starting from scratch** (and wasting the subscription limit), the node writes the
+  journal **while** it works: which agent session, whether it has been created yet, where git
+  was before the stage started.
+
+| What happened | What was saved | `factory resume` does |
+|---|---|---|
+| Process killed in the middle of BA | checkpoint "before BA", journal `running` + `sessionId` | `drive(null)` → the BA node sees `running` → `claude --resume <same id>` with the task "you were interrupted, finish the job" |
+| The CLI does not remember the session | journal | git reset to `headBefore`, new session, task from scratch |
+| Subscription limit | checkpoint at `await_human` with `rate_limit` | answers `continue` → BA → continues the same session |
+| Login expired | the same with `auth` | after `/login`, the same |
+| 3 failed validations | `await_human` with `blocked` and the problem list | answers `retry` → attempts reset → BA continues the session with those problems |
+| `Fatal` (CLI missing, broken config) | checkpoint before the node | after the fix, `drive(null)` runs the node again |
+| Waiting at a gate | checkpoint at `interrupt()` | shows the gate again |
+
+---
+
+## 12. What is on disk
+
+Product repo (`~/factory-workspace/<name>/`):
+
+```
+docs/00-idea.md            the original idea (agents do not change it)
+docs/01-prd.md             the PRD from the BA
+AGENTS.md                  shared rules for all agents (layer 1)
+CLAUDE.md -> AGENTS.md     so Claude Code reads them automatically
+.gitignore                 ignores .factory/
+.factory/                  factory state, not in git
+  checkpoints.db           SQLite: the graph state (LangGraph)
+  journal.json             stage journal (resume in the middle of a stage)
+  templates/prd.md         document templates (layer 3)
+  runs/business-analyst.jsonl   Claude's raw output, for factory logs
+```
+
+Factory repo:
+
+```
+AGENTS.md                  coding rules for agents working on the factory itself
+CLAUDE.md, GEMINI.md       symlinks to AGENTS.md
+roles/business-analyst.md  role: frontmatter + instructions (layer 2)
+templates/AGENTS.md        copied into every product repo
+templates/prd.md           PRD template
+pipelines/default.yaml     workspace, limits, gates, per-role overrides
+src/                       code (sections above)
+tests/                     vitest
+```
+
+---
+
+## 13. How to add a new stage
+
+Using the Architect as an example:
+
+1. `roles/architect.md`: frontmatter (`inputs: [docs/01-prd.md]`,
+   `outputs: [docs/03-architecture.md]`, `template: architecture.md`, model, tools) +
+   instructions.
+2. `templates/architecture.md`: the `## …` headings the validator will require.
+3. `src/orchestrator/role-ids.ts`: add `"architect"` to `ROLE_IDS`.
+4. `src/orchestrator/graph.ts`:
+   - `.addNode("architect", makeRoleNode("architect", "gate_arch"))`;
+   - a `gate_arch` gate via `makeGateNode(...)`;
+   - change `onApprove: END` to `onApprove: "architect"` on `gate_prd`;
+   - add the new names to `DESTINATIONS`, and `addConditionalEdges` for the new nodes.
+5. `pipelines/default.yaml`: `gates: { arch: true }`.
+
+The CLI, runner, adapters, journal and validator do not need to change.

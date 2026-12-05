@@ -28,6 +28,8 @@ In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]ppro
 
 ## How it works
 
+Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 | Where | What |
 |---|---|
 | `roles/<id>.md` | role: frontmatter (provider, model, tools, inputs/outputs, template) + agent instructions |

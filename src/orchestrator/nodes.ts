@@ -29,7 +29,7 @@ const BACKOFF_SECONDS = [5, 20, 60];
  * validation. Never calls interrupt() itself: when it needs a human it returns
  * `pause`, and the graph routes to the shared pause node.
  */
-export function makeRoleNode(roleId: RoleId, onSuccess: string) {
+export function makeRoleNode(roleId: RoleId, nextStateOnSuccess: string) {
   return async (state: FactoryStateT): Promise<FactoryUpdate> => {
     const project = projectAt(state.projectDir);
     const role = loadRole(roleId);
@@ -181,7 +181,7 @@ export function makeRoleNode(roleId: RoleId, onSuccess: string) {
           stages: { [roleId]: "done" },
           feedback: { [roleId]: "" },
           pause: null,
-          next: onSuccess,
+          next: nextStateOnSuccess,
         };
       }
 

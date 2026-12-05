@@ -187,19 +187,17 @@ cli
   .command("doctor")
   .description("check that agent CLIs are installed and use a subscription")
   .action(async () => {
-    let ok = true;
-
     for (const adapter of listAdapters()) {
       console.log(bold(adapter.id));
 
       for (const check of await adapter.doctor()) {
-        ok &&= check.ok;
         console.log(`  ${check.ok ? green("✔") : red("✘")} ${check.name}  ${dim(check.detail)}`);
+
+        if (!check.ok) process.exitCode = 1;
       }
     }
 
     console.log(`\nworkspace: ${workspaceDir()}`);
-    process.exitCode = ok ? 0 : 1;
   });
 
 try {

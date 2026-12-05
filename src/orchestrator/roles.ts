@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parse } from "yaml";
+import { parse as parseYamlString } from "yaml";
 import { z } from "zod";
 import type { ProviderId } from "../adapters/types.ts";
 import { FACTORY_ROOT, loadPipelineConfig } from "../config.ts";
@@ -53,7 +53,7 @@ export function loadRole(id: RoleId): RoleSpec {
 
   if (!match) throw new FactoryError("Fatal", `${file} has no YAML frontmatter`);
 
-  const parsed = RoleFrontmatter.safeParse(parse(match[1] ?? ""));
+  const parsed = RoleFrontmatter.safeParse(parseYamlString(match[1] ?? ""));
 
   if (!parsed.success) {
     throw new FactoryError("Fatal", `invalid frontmatter in ${file}: ${parsed.error.message}`);

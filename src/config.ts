@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { parse } from "yaml";
+import { parse as parseYamlString } from "yaml";
 import { z } from "zod";
 import { ROLE_IDS } from "./orchestrator/role-ids.ts";
 
@@ -37,7 +37,7 @@ export function loadPipelineConfig(): PipelineConfig {
   if (cached) return cached;
 
   const file = process.env.FACTORY_PIPELINE ?? join(FACTORY_ROOT, "pipelines", "default.yaml");
-  cached = PipelineConfig.parse(parse(readFileSync(file, "utf8")) ?? {});
+  cached = PipelineConfig.parse(parseYamlString(readFileSync(file, "utf8")) ?? {});
 
   return cached;
 }
