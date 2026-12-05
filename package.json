@@ -5,7 +5,7 @@
   "description": "AI software factory: idea → PRD → architecture → code, orchestrated with LangGraph over subscription-based agent CLIs",
   "type": "module",
   "bin": {
-    "factory": "bin/factory.js"
+    "factory": "src/cli.ts"
   },
   "engines": {
     "node": ">=24"

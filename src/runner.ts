@@ -16,6 +16,9 @@ import type { Project } from "./workspace/project.ts";
 
 type ResumeValue = GateAnswer | PauseAnswer;
 
+/** Initial state, a Command answering an interrupt, or null to continue from the checkpoint. */
+export type GraphInput = Parameters<ReturnType<typeof openGraph>["graph"]["invoke"]>[0];
+
 /** Where the graph currently stands, read from the SQLite checkpoint. */
 export async function inspect(project: Project) {
   const { graph, config, close } = openGraph(project);
@@ -36,17 +39,14 @@ export async function inspect(project: Project) {
  * Runs the graph until it finishes or stops at an interrupt. Interactive in a
  * terminal (gates ask a/e/r/q); otherwise prints what to run next and exits.
  */
-export async function drive(project: Project, input: unknown): Promise<void> {
-  let next: unknown = input;
+export async function drive(project: Project, input: GraphInput): Promise<void> {
+  let next = input;
 
   while (true) {
     const { graph, config, close } = openGraph(project);
 
     try {
-      // biome-ignore lint/suspicious/noExplicitAny: input is either initial state, null (resume) or a Command
-      for await (const _ of await graph.stream(next as any, { ...config, streamMode: "updates" })) {
-        // Progress is printed by the nodes themselves.
-      }
+      await graph.invoke(next, config);
     } catch (err) {
       reportError(project, err);
       process.exitCode = 1;
@@ -62,7 +62,7 @@ export async function drive(project: Project, input: unknown): Promise<void> {
       if (snapshot.next.length === 0) {
         console.log(`\n${green("■")} Pipeline finished. Product repo: ${project.dir}`);
       }
-      
+
       return;
     }
 

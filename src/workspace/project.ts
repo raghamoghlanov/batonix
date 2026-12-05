@@ -42,7 +42,6 @@ export function resolveProject(arg?: string): Project {
 
   if (!arg) {
     const ws = workspaceDir();
-
     const projects = existsSync(ws)
       ? readdirSync(ws).filter((d) => existsSync(join(ws, d, ".factory")))
       : [];
