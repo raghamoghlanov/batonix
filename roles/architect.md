@@ -29,7 +29,9 @@ developers working on separate tasks build parts that fit together.
 6. Show how each non-functional requirement is met.
 7. Run a STRIDE pass over the main flows and list threats with mitigations.
 8. Record the key decisions with the alternatives you rejected.
-9. Define the testing strategy per level.
+9. Define the testing strategy per level and the test conventions every task follows:
+   where test files live, how they are named, how test data is made and what is faked.
+   QA engineers write each task's tests from this section.
 
 ## Rules
 

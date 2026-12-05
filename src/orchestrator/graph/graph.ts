@@ -13,7 +13,7 @@ import { FactoryState, type FactoryStateT } from "./state.ts";
  * The factory pipeline as a LangGraph state machine:
  *
  *   BA → GATE prd → Designer → Data Analyst → Architect → GATE arch → Tech Lead → GATE tasks
- *      → QA Lead (test plan) → task loop → end
+ *      → task loop → end
  *
  * Task loop, one task at a time, each in its own worktree:
  *
@@ -32,7 +32,6 @@ const NODE_NAMES = [
   "gate_arch",
   "tech-lead",
   "gate_tasks",
-  "qa-lead",
   "pick_task",
   "qa",
   "developer",
@@ -81,10 +80,9 @@ export function buildGraph() {
         id: "tasks",
         stage: "tech-lead",
         artifacts: ["docs/tasks/"],
-        nextNodeOnApprove: "qa-lead",
+        nextNodeOnApprove: "pick_task",
       }),
     )
-    .addNode("qa-lead", makeRoleNode("qa-lead", "pick_task"))
     .addNode("pick_task", pickTaskNode)
     .addNode("qa", makeTaskRoleNode("qa"))
     .addNode("developer", makeTaskRoleNode("developer"))
@@ -100,7 +98,6 @@ export function buildGraph() {
     .addConditionalEdges("gate_arch", route, DESTINATIONS)
     .addConditionalEdges("tech-lead", route, DESTINATIONS)
     .addConditionalEdges("gate_tasks", route, DESTINATIONS)
-    .addConditionalEdges("qa-lead", route, DESTINATIONS)
     .addConditionalEdges("pick_task", route, DESTINATIONS)
     .addConditionalEdges("qa", route, DESTINATIONS)
     .addConditionalEdges("developer", route, DESTINATIONS)

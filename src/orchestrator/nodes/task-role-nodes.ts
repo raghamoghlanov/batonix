@@ -67,7 +67,7 @@ function qaStage(state: FactoryStateT, task: CurrentTask): Stage {
   return {
     ...base,
     brief: {
-      inputs: [taskFile(task), "docs/05-test-plan.md", "docs/04-architecture.md"],
+      inputs: [taskFile(task), "docs/04-architecture.md"],
       outputs: [`failing tests for ${task.id}`],
       templatePath,
       notes: [

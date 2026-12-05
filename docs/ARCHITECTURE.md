@@ -6,7 +6,6 @@ This document describes how the code works **today**:
 idea → Business Analyst (PRD) → GATE prd
      → Designer (UX spec) → Data Analyst (data model) → Architect (architecture) → GATE arch
      → Tech Lead (task files with dependencies) → GATE tasks (off by default)
-     → QA Lead (test plan)
      → task loop, one task at a time, each on its own branch in its own git worktree:
          QA writes failing tests (features only) → Developer makes them pass
          → Reviewer approves or sends it back → merge into the base branch
@@ -86,7 +85,7 @@ three things do not mix.
 | `src/orchestrator/graph/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
 | `src/orchestrator/graph/graph.ts` | The graph itself: nodes, transitions, SQLite. |
 | `src/orchestrator/nodes/stage-runner.ts` | Runs one stage through its agent: retries, validation, resume, pauses. The most important file. |
-| `src/orchestrator/nodes/role-node.ts` | Document stages (BA … Tech Lead, QA Lead): the agent works in the product repo, the result is checked against a template. |
+| `src/orchestrator/nodes/role-node.ts` | Document stages (BA … Tech Lead): the agent works in the product repo, the result is checked against a template. |
 | `src/orchestrator/nodes/task-role-nodes.ts` | Task stages (QA, Developer, Reviewer): the agent works in the task's worktree, the result is checked with the product's own commands and the review verdict. |
 | `src/orchestrator/nodes/pick-task-node.ts` | Start of a task-loop round: picks the next ready task and opens its worktree. |
 | `src/orchestrator/nodes/merge-task-node.ts` | End of a round: merges the task branch and removes the worktree. |
@@ -269,9 +268,8 @@ graph LR
   GA -- approve --> TL[tech-lead]
   GA -- reject --> AR
   TL --> GT[gate_tasks]
-  GT -- approve --> QL[qa-lead]
+  GT -- approve --> PICK[pick_task]
   GT -- reject --> TL
-  QL --> PICK[pick_task]
   PICK -- feature --> QA[qa]
   PICK -- "setup / chore" --> DEV[developer]
   QA --> DEV
@@ -296,8 +294,7 @@ The nodes:
 | `architect` | `makeRoleNode("architect", "gate_arch")` | Writes the architecture (`docs/04-architecture.md`). |
 | `gate_arch` | `makeGateNode({ id: "arch", stage: "architect", nextNodeOnApprove: "tech-lead" })` | Shows the UX spec, data model and architecture together. A rejection goes back to the Architect only. |
 | `tech-lead` | `makeRoleNode("tech-lead", "gate_tasks")` | Writes one file per task in `docs/tasks/`. |
-| `gate_tasks` | `makeGateNode({ id: "tasks", stage: "tech-lead", nextNodeOnApprove: "qa-lead" })` | Review of the task list. Off by default (`gates: { tasks: false }`). |
-| `qa-lead` | `makeRoleNode("qa-lead", "pick_task")` | Writes the test plan (`docs/05-test-plan.md`). |
+| `gate_tasks` | `makeGateNode({ id: "tasks", stage: "tech-lead", nextNodeOnApprove: "pick_task" })` | Review of the task list. Off by default (`gates: { tasks: false }`). |
 | `pick_task` | `pickTaskNode` | Picks the next task whose dependencies are merged, opens its worktree, sets `currentTask`. Sends features to `qa`, setup and chore tasks straight to `developer`. No task left → END. |
 | `qa` | `makeTaskRoleNode("qa")` | Writes failing tests for the current task. |
 | `developer` | `makeTaskRoleNode("developer")` | Implements the task until the product's `install`, `check` and `test` commands pass. |
@@ -484,7 +481,7 @@ outside the worktree.
 
 | Role | Told | `validate` | `finish` |
 |---|---|---|---|
-| QA | the task file, test plan, architecture; "write only tests, they must fail" | some file changed; `install` succeeds; `test` **fails** | stores the changed files as `currentTask.testFiles` → `developer` |
+| QA | the task file and the architecture (its test conventions); "write only tests, they must fail" | some file changed; `install` succeeds; `test` **fails** | stores the changed files as `currentTask.testFiles` → `developer` |
 | Developer | the task file and design docs; the protected test files; in a setup task: create `factory.yaml` | no change to `testFiles`; `install`, `check`, `test` all succeed | → `reviewer` |
 | Reviewer | the task file, architecture; "run `git diff <base>...HEAD`"; the review round | the report matches `review.md`, has a valid verdict, and no other file changed | `approve` → `merge_task`; `changes` → findings into `feedback.developer`, `reviewRounds + 1` → `developer`, or a `blocked` pause on the developer after `review_rounds` rounds |
 
@@ -514,7 +511,7 @@ skipped. That matters because LangGraph reruns a node that was interrupted.
 3. After resume (the node runs again and `interrupt()` returns the answer):
    - `commitCustomerEdits` commits whatever the human edited by hand as
      `gate(prd): customer edits`;
-   - `approve` → `next = nextNodeOnApprove` (`designer`, `tech-lead` or `qa-lead`);
+   - `approve` → `next = nextNodeOnApprove` (`designer`, `tech-lead` or `pick_task`);
    - `reject` → stores the comment in `feedback[gate.stage]` and sets `next = gate.stage`:
      the graph goes back to that stage (for `gate_prd` the BA, for `gate_arch` the
      Architect), which gets the comment in its task.
@@ -996,7 +993,6 @@ docs/02-ux-spec.md         the UX spec from the Designer
 docs/03-data-model.md      the data model from the Data Analyst
 docs/04-architecture.md    the architecture from the Architect (key decisions inline)
 docs/tasks/T-NNN.md        one file per task from the Tech Lead
-docs/05-test-plan.md       the test plan from the QA Lead
 docs/reports/review-T-NNN.md   the reviewer's report for each task
 factory.yaml               the product's install / check / test commands (from T-001)
 src/, tests/, …            the product code, merged task by task
@@ -1031,7 +1027,7 @@ AGENTS.md                  coding rules for agents working on the factory itself
 CLAUDE.md, GEMINI.md       symlinks to AGENTS.md
 roles/<id>.md              one role each: frontmatter + instructions (layer 2)
 templates/AGENTS.md        copied into every product repo
-templates/*.md             prd, ux-spec, data-model, architecture, task, test-plan, review
+templates/*.md             prd, ux-spec, data-model, architecture, task, review
 pipelines/default.yaml     workspace, limits, gates, per-role overrides
 src/                       code (sections above)
 tests/                     vitest

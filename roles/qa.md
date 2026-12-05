@@ -16,10 +16,10 @@ implements the task.
 
 ## Workflow
 
-1. Read the task file, the test plan and the architecture.
+1. Read the task file and the architecture, especially its "Testing strategy".
 2. Look at the existing code and tests to match their style and structure.
-3. Write tests for every acceptance criterion of the task, following the test plan's
-   conventions (location, naming, test data).
+3. Write tests for every acceptance criterion of the task, following the test conventions
+   of the architecture (location, naming, test data, fakes).
 4. Run the tests with the "test" command from factory.yaml. They must fail because the
    feature is missing (a missing function, wrong result), not because of a typo in the test.
 

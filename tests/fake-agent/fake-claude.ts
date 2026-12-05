@@ -28,7 +28,6 @@ const DOCUMENTS: Record<string, { output: string; template: string }> = {
   Designer: { output: "docs/02-ux-spec.md", template: "ux-spec.md" },
   "Data Analyst": { output: "docs/03-data-model.md", template: "data-model.md" },
   Architect: { output: "docs/04-architecture.md", template: "architecture.md" },
-  "QA Lead": { output: "docs/05-test-plan.md", template: "test-plan.md" },
 };
 
 const TASK_ROLES: Record<string, (id: string) => void> = {

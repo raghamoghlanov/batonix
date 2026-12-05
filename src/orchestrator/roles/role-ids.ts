@@ -9,7 +9,6 @@ export const ROLE_IDS = [
   "data-analyst",
   "architect",
   "tech-lead",
-  "qa-lead",
   "qa",
   "developer",
   "reviewer",

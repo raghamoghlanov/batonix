@@ -1,6 +1,6 @@
 # AI Software Factory
 
-Idea → PRD → UX spec → data model → architecture → tasks → test plan → for each task:
+Idea → PRD → UX spec → data model → architecture → tasks → for each task:
 failing tests → code → review → merge (next: security).
 Each role is performed by an off-the-shelf agent CLI on a **subscription** (currently Claude Code),
 with no API keys. Orchestration is a LangGraph graph; state lives in SQLite (SqliteSaver).
@@ -38,8 +38,7 @@ In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]ppro
 | 3 | Data Analyst | `docs/03-data-model.md` | |
 | 4 | Architect | `docs/04-architecture.md` | `arch` (on): reviews stages 2–4 |
 | 5 | Tech Lead | `docs/tasks/T-NNN.md` with dependencies | `tasks` (off) |
-| 6 | QA Lead | `docs/05-test-plan.md` | |
-| 7 | Task loop, per task in its own worktree: QA → Developer → Reviewer (another model) → merge | tests, code, `docs/reports/review-T-NNN.md` | |
+| 6 | Task loop, per task in its own worktree: QA → Developer → Reviewer (another model) → merge | tests, code, `docs/reports/review-T-NNN.md` | |
 
 The product's `factory.yaml` (created by the setup task) names its `install`, `check` and
 `test` commands; the factory runs them itself to decide whether a task is done.
@@ -53,7 +52,7 @@ Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARC
 | Where | What |
 |---|---|
 | `roles/<id>.md` | role: frontmatter (provider, model, tools, inputs/outputs, template) + agent instructions |
-| `templates/` | artifact templates (`prd`, `ux-spec`, `data-model`, `architecture`, `task`, `test-plan`, `review`) and shared agent rules (`AGENTS.md`) |
+| `templates/` | artifact templates (`prd`, `ux-spec`, `data-model`, `architecture`, `task`, `review`) and shared agent rules (`AGENTS.md`) |
 | `pipelines/default.yaml` | workspace folder, limits, gates, per-role provider/model overrides |
 | `src/orchestrator/graph/graph.ts` | stage order (the LangGraph graph) |
 | `src/orchestrator/nodes/` | `stage-runner.ts` (runs the agent, validation, retries, resume), document and task stages, task loop, gates, pause |

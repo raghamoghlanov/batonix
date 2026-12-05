@@ -38,7 +38,7 @@
 
 ## Testing strategy
 
-<!-- Unit / integration / end-to-end: what each level covers and with which tools. -->
+<!-- Unit / integration / end-to-end: what each level covers and with which tools. Test conventions every task follows: where test files live, how they are named, how test data is made, what is faked (network, clock, storage) and how. -->
 
 ## Open questions
 

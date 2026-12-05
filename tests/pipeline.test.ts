@@ -85,7 +85,6 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
       "Data Analyst",
       "Architect",
       "Tech Lead",
-      "QA Lead",
       "Developer",
       "Reviewer",
       "QA Engineer",
