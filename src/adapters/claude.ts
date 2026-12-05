@@ -12,7 +12,7 @@ import type { AgentAdapter, AgentEvent, AgentTask, DoctorCheck } from "./types.t
 export class ClaudeAdapter implements AgentAdapter {
   readonly id = "claude" as const;
   readonly capabilities = { resume: true };
-  readonly loginHint = "запусти `claude` в терминале и выполни /login (подписка Pro/Max)";
+  readonly loginHint = "run `claude` in a terminal and do /login (Pro/Max subscription)";
   private readonly bin: string;
 
   constructor(bin = process.env.FACTORY_CLAUDE_BIN ?? "claude") {
@@ -48,16 +48,16 @@ export class ClaudeAdapter implements AgentAdapter {
     const version = await runCommand(this.bin, ["--version"]);
     return [
       {
-        name: "claude CLI установлен",
+        name: "claude CLI installed",
         ok: version.ok,
-        detail: version.ok ? version.stdout.trim() : `не найден (${this.bin})`,
+        detail: version.ok ? version.stdout.trim() : `not found (${this.bin})`,
       },
       {
-        name: "ANTHROPIC_API_KEY не задан",
+        name: "ANTHROPIC_API_KEY not set",
         ok: !process.env.ANTHROPIC_API_KEY,
         detail: process.env.ANTHROPIC_API_KEY
-          ? "задан — оркестратор уберёт его у агентов, но лучше удалить из окружения"
-          : "работаем по подписке",
+          ? "set: the orchestrator strips it from agents, but better remove it from the environment"
+          : "using the subscription",
       },
     ];
   }
@@ -119,7 +119,7 @@ export class ClaudeAdapter implements AgentAdapter {
         type: "error",
         error: new FactoryError(
           "Fatal",
-          notFound ? `claude CLI не найден (${this.bin})` : exit.error.message,
+          notFound ? `claude CLI not found (${this.bin})` : exit.error.message,
         ),
       };
       return;
@@ -127,7 +127,7 @@ export class ClaudeAdapter implements AgentAdapter {
     if (timedOut) {
       yield {
         type: "error",
-        error: new FactoryError("Transient", `таймаут ${Math.round(task.timeoutMs / 60000)} мин`, {
+        error: new FactoryError("Transient", `timeout ${Math.round(task.timeoutMs / 60000)} min`, {
           code: "timeout",
         }),
       };
@@ -231,7 +231,7 @@ export function classifyClaudeFailure(f: ClaudeFailure): FactoryError {
     f.rateLimit?.status === "rejected" ||
     /usage limit|rate limit|limit reached|limit will reset|\b429\b/.test(lower)
   ) {
-    return new FactoryError("RateLimit", "лимит подписки исчерпан", {
+    return new FactoryError("RateLimit", "subscription limit reached", {
       resetsAt: f.rateLimit?.resetsAt,
     });
   }
@@ -240,17 +240,17 @@ export function classifyClaudeFailure(f: ClaudeFailure): FactoryError {
       lower,
     )
   ) {
-    return new FactoryError("AuthExpired", "агенту нужен повторный логин", {
+    return new FactoryError("AuthExpired", "the agent needs to log in again", {
       hint: f.loginHint,
     });
   }
   if (/no conversation found|session .*not found/.test(lower)) {
-    return new FactoryError("Transient", "сессия агента не найдена", {
+    return new FactoryError("Transient", "agent session not found", {
       code: "session_not_found",
     });
   }
   if (/unknown option|invalid model|not a valid model|error: option/.test(lower)) {
-    return new FactoryError("Fatal", `неверные параметры запуска claude: ${short}`);
+    return new FactoryError("Fatal", `invalid claude launch options: ${short}`);
   }
   // Crashes, overload, network errors and anything unrecognized: bounded retries.
   return new FactoryError("Transient", short, {

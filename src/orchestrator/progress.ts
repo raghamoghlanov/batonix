@@ -27,7 +27,9 @@ export const progress = {
       console.log(dim(`    ▸ ${event.name}${event.detail ? ` ${event.detail}` : ""}`));
     } else if (event.type === "rate_limit" && event.status !== "allowed") {
       console.log(
-        yellow(`    ⚠ лимит подписки: ${event.status}, сброс в ${formatResetTime(event.resetsAt)}`),
+        yellow(
+          `    ⚠ subscription limit: ${event.status}, resets at ${formatResetTime(event.resetsAt)}`,
+        ),
       );
     }
   },

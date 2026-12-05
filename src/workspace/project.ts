@@ -46,13 +46,13 @@ export function resolveProject(arg?: string): Project {
     throw new FactoryError(
       "Fatal",
       projects.length
-        ? `укажи проект: ${projects.join(", ")}`
-        : "проект не найден: запусти `factory run <idea.md>`",
+        ? `specify a project: ${projects.join(", ")}`
+        : "project not found: run `factory run <idea.md>`",
     );
   }
   throw new FactoryError(
     "Fatal",
-    `проект "${arg}" не найден (ни путь, ни имя в ${workspaceDir()})`,
+    `project "${arg}" not found (neither a path nor a name in ${workspaceDir()})`,
   );
 }
 
@@ -71,13 +71,13 @@ export function initProject(
   opts: { name?: string; workspace?: string },
 ): Project {
   const idea = resolve(ideaPath);
-  if (!existsSync(idea)) throw new FactoryError("Fatal", `файл идеи не найден: ${idea}`);
+  if (!existsSync(idea)) throw new FactoryError("Fatal", `idea file not found: ${idea}`);
   const slug = slugify(opts.name ?? basename(idea, extname(idea)));
   const dir = join(workspaceDir(opts.workspace), slug);
   if (existsSync(join(dir, ".factory"))) {
     throw new FactoryError(
       "Fatal",
-      `проект ${dir} уже существует. Продолжить: factory resume ${slug}. Новый: --name <другое-имя>`,
+      `project ${dir} already exists. Continue: factory resume ${slug}. New one: --name <another-name>`,
     );
   }
 
@@ -101,7 +101,7 @@ export function initProject(
       );
     }
   }
-  commitAll(dir, "factory: идея и правила проекта", {
+  commitAll(dir, "factory: idea and project rules", {
     name: "factory",
     email: "factory@factory.local",
   });

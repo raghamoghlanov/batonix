@@ -58,7 +58,7 @@ export class Journal {
 
   update(stage: string, patch: Partial<JournalEntry>): JournalEntry {
     const current = this.get(stage);
-    if (!current) throw new Error(`journal: нет записи для ${stage}`);
+    if (!current) throw new Error(`journal: no entry for ${stage}`);
     return this.set(stage, { ...current, ...patch });
   }
 }

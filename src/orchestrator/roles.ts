@@ -44,13 +44,13 @@ export function loadRole(id: string): RoleSpec {
   try {
     raw = readFileSync(file, "utf8");
   } catch {
-    throw new FactoryError("Fatal", `нет файла роли ${file}`);
+    throw new FactoryError("Fatal", `role file not found: ${file}`);
   }
   const match = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-  if (!match) throw new FactoryError("Fatal", `у ${file} нет YAML frontmatter`);
+  if (!match) throw new FactoryError("Fatal", `${file} has no YAML frontmatter`);
   const parsed = RoleFrontmatter.safeParse(parse(match[1] ?? ""));
   if (!parsed.success) {
-    throw new FactoryError("Fatal", `ошибка в frontmatter ${file}: ${parsed.error.message}`);
+    throw new FactoryError("Fatal", `invalid frontmatter in ${file}: ${parsed.error.message}`);
   }
   const fm = parsed.data;
   const config = loadPipelineConfig();

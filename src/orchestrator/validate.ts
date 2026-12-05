@@ -12,9 +12,9 @@ export function validateArtifact(
   templatePath?: string,
 ): string[] {
   const file = join(projectDir, outputPath);
-  if (!existsSync(file)) return [`файл ${outputPath} не создан`];
+  if (!existsSync(file)) return [`file ${outputPath} was not created`];
   const text = readFileSync(file, "utf8");
-  if (text.trim().length < 50) return [`файл ${outputPath} пустой или почти пустой`];
+  if (text.trim().length < 50) return [`file ${outputPath} is empty or almost empty`];
   if (!templatePath || !existsSync(templatePath)) return [];
 
   const required = headings(readFileSync(templatePath, "utf8"));
@@ -22,9 +22,9 @@ export function validateArtifact(
   const problems: string[] = [];
   for (const heading of required) {
     const body = sections.get(normalize(heading));
-    if (body === undefined) problems.push(`нет обязательной секции «## ${heading}»`);
+    if (body === undefined) problems.push(`missing required section "## ${heading}"`);
     else if (!body.replace(/<!--[\s\S]*?-->/g, "").trim()) {
-      problems.push(`секция «## ${heading}» пустая (одни подсказки шаблона не считаются)`);
+      problems.push(`section "## ${heading}" is empty (template hints alone do not count)`);
     }
   }
   return problems;

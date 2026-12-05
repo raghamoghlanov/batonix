@@ -54,7 +54,7 @@ export async function drive(project: Project, input: unknown): Promise<void> {
     const { snapshot, interrupt } = await inspect(project);
     if (!interrupt) {
       if (snapshot.next.length === 0) {
-        console.log(`\n${green("■")} Пайплайн завершён. Репозиторий продукта: ${project.dir}`);
+        console.log(`\n${green("■")} Pipeline finished. Product repo: ${project.dir}`);
       }
       return;
     }
@@ -77,13 +77,13 @@ export async function handleInterrupt(
 async function askGate(project: Project, gate: GatePayload): Promise<GateAnswer | undefined> {
   const files = gate.artifacts.map((a) => join(project.dir, a));
   console.log(
-    `\n${yellow("⏸")} ${bold(`GATE ${gate.gate}`)}: результат этапа ${gate.stage} готов к проверке`,
+    `\n${yellow("⏸")} ${bold(`GATE ${gate.gate}`)}: stage ${gate.stage} output is ready for review`,
   );
   for (const f of files) console.log(`   ${cyan(f)}`);
   if (!process.stdin.isTTY) {
     console.log(
       dim(
-        `   Одобрить: factory approve ${project.slug}\n   Вернуть:  factory reject ${project.slug} -m "что исправить"`,
+        `   Approve: factory approve ${project.slug}\n   Reject:  factory reject ${project.slug} -m "what to fix"`,
       ),
     );
     return undefined;
@@ -96,17 +96,17 @@ async function askGate(project: Project, gate: GatePayload): Promise<GateAnswer 
         .toLowerCase();
       if (key === "a") return { decision: "approve" };
       if (key === "r") {
-        const comment = await rl.question("   Что исправить? > ");
+        const comment = await rl.question("   What to fix? > ");
         return { decision: "reject", comment };
       }
       if (key === "e") {
         const editor = process.env.VISUAL ?? process.env.EDITOR ?? "vi";
         spawnSync(editor, files, { stdio: "inherit", shell: true });
-        console.log(dim("   Правки будут закоммичены как «правки заказчика» при одобрении."));
+        console.log(dim('   Your edits will be committed as "customer edits" on approval.'));
         continue;
       }
       if (key === "q") {
-        console.log(dim(`   Пауза. Вернуться: factory resume ${project.slug}`));
+        console.log(dim(`   Paused. To continue: factory resume ${project.slug}`));
         return undefined;
       }
     }
@@ -125,29 +125,27 @@ async function askPause(
     console.log(`\n${yellow("⏸")} ${pause.stage}: ${pause.message}`);
     if (pause.kind === "rate_limit") {
       console.log(
-        dim(`   После ${formatResetTime(pause.resetsAt)} запусти: factory resume ${project.slug}`),
+        dim(`   After ${formatResetTime(pause.resetsAt)} run: factory resume ${project.slug}`),
       );
     } else {
-      console.log(dim(`   ${pause.hint ?? ""}\n   Потом: factory resume ${project.slug}`));
+      console.log(dim(`   ${pause.hint ?? ""}\n   Then: factory resume ${project.slug}`));
     }
     return undefined;
   }
 
   // `factory resume` on a blocked stage means "give it fresh attempts".
   if (autoContinue) return { action: "retry" };
-  console.log(`\n${red("⛔")} ${bold(pause.stage)} заблокирован: ${pause.message}`);
+  console.log(`\n${red("⛔")} ${bold(pause.stage)} is blocked: ${pause.message}`);
   for (const p of pause.problems ?? []) console.log(`   - ${p}`);
   if (!process.stdin.isTTY) {
     console.log(
-      dim(
-        `   Ещё попытки: factory resume ${project.slug}   Остановить: factory abort ${project.slug}`,
-      ),
+      dim(`   More attempts: factory resume ${project.slug}   Stop: factory abort ${project.slug}`),
     );
     return undefined;
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const key = (await rl.question("   [r]etry (новые попытки)  [a]bort  [q]uit > "))
+    const key = (await rl.question("   [r]etry (new attempts)  [a]bort  [q]uit > "))
       .trim()
       .toLowerCase();
     if (key === "r") return { action: "retry" };
@@ -165,5 +163,5 @@ function reportError(project: Project, err: unknown) {
   } else {
     progress.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
   }
-  console.error(dim(`   Состояние сохранено. После исправления: factory resume ${project.slug}`));
+  console.error(dim(`   State saved. After fixing: factory resume ${project.slug}`));
 }

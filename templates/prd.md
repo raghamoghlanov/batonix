@@ -1,35 +1,35 @@
-# PRD: <название продукта>
+# PRD: <product name>
 
-## Проблема и контекст
+## Problem and context
 
-<!-- Какую проблему решаем, для кого, почему сейчас. -->
+<!-- What problem we solve, for whom, and why now. -->
 
-## Целевые пользователи
+## Target users
 
-<!-- Персоны / сегменты и их главные задачи. -->
+<!-- Personas / segments and their main jobs. -->
 
-## Цели и метрики успеха
+## Goals and success metrics
 
-<!-- Цель → измеримая метрика (например: «70% новых пользователей создают привычку в первый день»). -->
+<!-- Goal → measurable metric (e.g. "70% of new users create a habit on day one"). -->
 
 ## User stories
 
 <!--
-### US-1: <короткое название>
-Как <кто>, я хочу <что>, чтобы <зачем>.
+### US-1: <short title>
+As a <who>, I want <what>, so that <why>.
 
 **Acceptance criteria**
 - AC-1.1 — Given … When … Then …
 -->
 
-## Нефункциональные требования
+## Non-functional requirements
 
-<!-- Производительность, безопасность, доступность, платформы, локализация. -->
+<!-- Performance, security, accessibility, platforms, localization. -->
 
-## Вне скоупа
+## Out of scope
 
-<!-- Что сознательно НЕ делаем в первой версии. -->
+<!-- What we deliberately do NOT build in the first version. -->
 
-## Открытые вопросы
+## Open questions
 
-<!-- Вопрос → решение по умолчанию, с которым идём дальше. -->
+<!-- Question → default decision we proceed with. -->

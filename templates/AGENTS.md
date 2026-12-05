@@ -1,24 +1,24 @@
-# Правила проекта для всех агентов
+# Project rules for all agents
 
-Этот репозиторий создаётся автоматизированной software factory. Над ним по очереди
-работают агенты с разными ролями (BA, Architect, Developer, QA, Security…).
-Они общаются только через файлы в репозитории.
+This repository is built by an automated software factory. Agents with different
+roles (BA, Architect, Developer, QA, Security…) work on it in turn.
+They communicate only through files in the repository.
 
-## Документы
+## Documents
 
-- Все документы пишутся на русском языке, в Markdown.
-- `docs/00-idea.md` — исходная идея заказчика. Не изменяй её.
-- Пиши только в файлы, которые указаны в твоей задаче.
-- Если в документе есть шаблонные заголовки «## …», сохраняй их дословно.
-- Папка `.factory/` принадлежит оркестратору: читать можно (шаблоны лежат в
-  `.factory/templates/`), изменять нельзя.
+- All documents are written in English, in Markdown.
+- `docs/00-idea.md` is the customer's original idea. Do not change it.
+- Write only to the files named in your task.
+- If a document has template headings "## …", keep them verbatim.
+- The `.factory/` folder belongs to the orchestrator: you may read it (templates are in
+  `.factory/templates/`), but must not change it.
 
-## Код (для JS/TS)
+## Code (JS/TS)
 
-- Линтинг и форматирование — только Biome (`biome check --write`). ESLint и Prettier не используем.
-- TypeScript в strict-режиме.
-- Тесты в `tests/` пишет QA; разработчик их не изменяет.
+- Linting and formatting: Biome only (`biome check --write`). No ESLint or Prettier.
+- TypeScript in strict mode.
+- Tests in `tests/` are written by QA; developers do not change them.
 
 ## Git
 
-- Не делай коммиты сам — оркестратор коммитит результат каждого этапа.
+- Do not commit yourself: the orchestrator commits the result of each stage.

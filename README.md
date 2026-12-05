@@ -1,57 +1,57 @@
 # AI Software Factory
 
-Идея → PRD → (дальше: архитектура → задачи → тесты → код → ревью → security).
-Каждую роль выполняет готовый агентский CLI по **подписке** (сейчас — Claude Code),
-без API-ключей. Оркестрация — граф LangGraph, состояние — SQLite (SqliteSaver).
+Idea → PRD → (next: architecture → tasks → tests → code → review → security).
+Each role is performed by an off-the-shelf agent CLI on a **subscription** (currently Claude Code),
+with no API keys. Orchestration is a LangGraph graph; state lives in SQLite (SqliteSaver).
 
-## Установка
+## Install
 
 ```bash
 npm install
-npm install-scripts approve better-sqlite3   # если npm предупредил про install scripts
-npm link                                     # даёт команду `factory`
-factory doctor                               # claude установлен, ключей API нет
+npm install-scripts approve better-sqlite3   # if npm warned about install scripts
+npm link                                     # provides the `factory` command
+factory doctor                               # claude is installed, no API keys
 ```
 
-## Использование
+## Usage
 
 ```bash
-factory run ./idea.md --name habit-tracker   # создаёт ~/factory-workspace/habit-tracker и запускает пайплайн
-factory status habit-tracker                 # где сейчас пайплайн
-factory approve habit-tracker                # одобрить гейт
-factory reject habit-tracker -m "что исправить"
-factory resume habit-tracker                 # продолжить после сбоя / лимита / логина / блокировки
-factory logs business-analyst habit-tracker  # что делал агент
+factory run ./idea.md --name habit-tracker   # creates ~/factory-workspace/habit-tracker and runs the pipeline
+factory status habit-tracker                 # where the pipeline is now
+factory approve habit-tracker                # approve the gate
+factory reject habit-tracker -m "what to fix"
+factory resume habit-tracker                 # continue after a crash / rate limit / login / block
+factory logs business-analyst habit-tracker  # what the agent did
 ```
 
-В терминале `run` и `resume` спрашивают решение на гейте сами: `[a]pprove [e]dit [r]eject [q]uit`.
+In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]pprove [e]dit [r]eject [q]uit`.
 
-## Как устроено
+## How it works
 
-| Где | Что |
+| Where | What |
 |---|---|
-| `roles/<id>.md` | роль: frontmatter (провайдер, модель, инструменты, входы/выходы, шаблон) + инструкция агенту |
-| `templates/` | шаблоны артефактов (`prd.md`) и общие правила для агентов (`AGENTS.md`) |
-| `pipelines/default.yaml` | папка workspace, лимиты, гейты, переопределение провайдера/модели по ролям |
-| `src/orchestrator/graph.ts` | порядок этапов (граф LangGraph) |
-| `src/orchestrator/nodes.ts` | узел роли (запуск агента, проверка, повторы, resume), гейт, пауза |
-| `src/adapters/` | общий интерфейс `AgentAdapter` и `claude.ts` |
+| `roles/<id>.md` | role: frontmatter (provider, model, tools, inputs/outputs, template) + agent instructions |
+| `templates/` | artifact templates (`prd.md`) and shared agent rules (`AGENTS.md`) |
+| `pipelines/default.yaml` | workspace folder, limits, gates, per-role provider/model overrides |
+| `src/orchestrator/graph.ts` | stage order (the LangGraph graph) |
+| `src/orchestrator/nodes.ts` | role node (runs the agent, validation, retries, resume), gate, pause |
+| `src/adapters/` | the common `AgentAdapter` interface and `claude.ts` |
 
-Репо продукта: `docs/` (артефакты), `AGENTS.md` (+ `CLAUDE.md` → симлинк), `.factory/`
-(`checkpoints.db` — состояние графа, `journal.json` — сессии агентов для resume, `runs/` — логи).
+Product repo: `docs/` (artifacts), `AGENTS.md` (+ `CLAUDE.md` → symlink), `.factory/`
+(`checkpoints.db` is the graph state, `journal.json` holds agent sessions for resume, `runs/` holds logs).
 
-**Resume на двух уровнях:** граф продолжает с последнего чекпоинта; прерванный этап
-продолжает ту же сессию агента (`claude --resume`), а если её нет — откатывает git к
-коммиту перед этапом и запускает заново.
+**Two-level resume:** the graph continues from its last checkpoint; an interrupted stage
+continues the same agent session (`claude --resume`), and if that session is gone it resets git
+to the commit before the stage and starts over.
 
-## Добавить провайдера (Codex, Gemini)
+## Adding a provider (Codex, Gemini)
 
-1. Установить CLI и залогиниться подпиской.
-2. `src/adapters/<id>.ts` по образцу `claude.ts`.
-3. Зарегистрировать в `src/adapters/registry.ts`.
-4. Указать `provider: <id>` у ролей (в `roles/*.md` или `pipelines/default.yaml`).
+1. Install the CLI and log in with your subscription.
+2. Write `src/adapters/<id>.ts` following `claude.ts`.
+3. Register it in `src/adapters/registry.ts`.
+4. Set `provider: <id>` on roles (in `roles/*.md` or `pipelines/default.yaml`).
 
-## Разработка
+## Development
 
 ```bash
 npm run check   # biome check --write + tsc

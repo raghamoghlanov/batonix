@@ -15,7 +15,7 @@ export function getAdapter(id: ProviderId): AgentAdapter {
   if (!adapter) {
     throw new FactoryError(
       "Fatal",
-      `провайдер "${id}" ещё не подключён. Доступны: ${Object.keys(adapters).join(", ")}`,
+      `provider "${id}" is not connected yet. Available: ${Object.keys(adapters).join(", ")}`,
     );
   }
   return adapter;

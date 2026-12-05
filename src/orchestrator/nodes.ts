@@ -49,7 +49,7 @@ export function makeRoleNode(roleId: string, onSuccess: string) {
     if (entry?.status === "running") {
       // The node died or paused mid-stage last time: continue, don't restart.
       mode = entry.problems?.length ? "quality" : "interrupted";
-      progress.stageStart(roleId, who, `продолжаю (попытка ${entry.attempt}/${role.maxAttempts})`);
+      progress.stageStart(roleId, who, `continuing (attempt ${entry.attempt}/${role.maxAttempts})`);
     } else {
       entry = journal.set(roleId, {
         status: "running",
@@ -68,7 +68,7 @@ export function makeRoleNode(roleId: string, onSuccess: string) {
       if (entry.attempt > role.maxAttempts) {
         return pause({
           kind: "blocked",
-          message: `${role.title}: ${role.maxAttempts} попыток не прошли проверку`,
+          message: `${role.title}: ${role.maxAttempts} attempts failed validation`,
           problems: entry.problems,
         });
       }
@@ -103,14 +103,15 @@ export function makeRoleNode(roleId: string, onSuccess: string) {
           error = event.error;
         }
       }
-      if (!done && !error) error = new FactoryError("Transient", "агент завершился без результата");
+      if (!done && !error)
+        error = new FactoryError("Transient", "the agent exited without a result");
 
       if (error) {
         entry = journal.update(roleId, { lastError: error.toInfo() });
         if (error.kind === "RateLimit") {
           return pause({
             kind: "rate_limit",
-            message: `лимит подписки ${adapter.id}, сброс в ${formatResetTime(error.resetsAt)}`,
+            message: `${adapter.id} subscription limit, resets at ${formatResetTime(error.resetsAt)}`,
             resetsAt: error.resetsAt,
           });
         }
@@ -126,7 +127,7 @@ export function makeRoleNode(roleId: string, onSuccess: string) {
           entry = journal.update(roleId, { sessionId: randomUUID(), sessionStarted: false });
           progress.retry(
             roleId,
-            "сессия агента потеряна — откат к коммиту до этапа и запуск заново",
+            "agent session lost: resetting to the pre-stage commit and starting over",
           );
           mode = "fresh";
           continue;
@@ -134,12 +135,12 @@ export function makeRoleNode(roleId: string, onSuccess: string) {
         if (entry.transientRetries >= config.defaults.transient_retries) {
           return pause({
             kind: "blocked",
-            message: `${role.title}: повторяющийся сбой агента — ${error.message}`,
+            message: `${role.title}: repeated agent failure: ${error.message}`,
           });
         }
         const wait = BACKOFF_SECONDS[entry.transientRetries] ?? 60;
         entry = journal.update(roleId, { transientRetries: entry.transientRetries + 1 });
-        progress.retry(roleId, `сбой (${error.message}), повтор через ${wait}с`);
+        progress.retry(roleId, `failure (${error.message}), retrying in ${wait}s`);
         await sleep(wait * 1000);
         mode = "interrupted";
         continue;
@@ -163,7 +164,7 @@ export function makeRoleNode(roleId: string, onSuccess: string) {
         };
       }
       entry = journal.update(roleId, { attempt: entry.attempt + 1, problems });
-      progress.retry(roleId, `проверка не прошла: ${problems.join("; ")}`);
+      progress.retry(roleId, `validation failed: ${problems.join("; ")}`);
       mode = "quality";
     }
   };
@@ -193,11 +194,11 @@ export function makeGateNode(gate: {
     const answer = interrupt<GatePayload, GateAnswer>(payload);
 
     // The human may have edited the documents while the graph was paused.
-    commitAll(projectAt(state.projectDir).dir, `gate(${gate.id}): правки заказчика`);
+    commitAll(projectAt(state.projectDir).dir, `gate(${gate.id}): customer edits`);
     if (answer.decision === "approve") {
       return { gates: { [gate.id]: { decision: "approved", at } }, next: gate.onApprove };
     }
-    const comment = answer.comment?.trim() || "Заказчик отклонил результат без комментария.";
+    const comment = answer.comment?.trim() || "The customer rejected the result without a comment.";
     return {
       gates: { [gate.id]: { decision: "rejected", comment, at } },
       feedback: { [gate.stage]: comment },
