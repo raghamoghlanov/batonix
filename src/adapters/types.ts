@@ -1,4 +1,5 @@
 import type { FactoryError } from "../orchestrator/errors.ts";
+import type { RoleId } from "../orchestrator/role-ids.ts";
 
 /**
  * The one interface the orchestrator knows. Each agent CLI (Claude Code now,
@@ -8,7 +9,7 @@ export type ProviderId = "claude" | "codex" | "gemini";
 
 export interface AgentTask {
   /** Role id, used for logs and progress output. */
-  role: string;
+  role: RoleId;
   /** Directory the agent works in (the product repo or a worktree). */
   cwd: string;
   /** The concrete instruction for this run (layer 4). */

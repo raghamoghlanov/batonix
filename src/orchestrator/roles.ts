@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { ProviderId } from "../adapters/types.ts";
 import { FACTORY_ROOT, loadPipelineConfig } from "../config.ts";
 import { FactoryError } from "./errors.ts";
+import { ROLE_IDS, type RoleId } from "./role-ids.ts";
 
 /**
  * A role is a markdown file in roles/: YAML frontmatter for the orchestrator,
@@ -12,7 +13,7 @@ import { FactoryError } from "./errors.ts";
  * pipelines/default.yaml may override provider/model/limits per role.
  */
 const RoleFrontmatter = z.object({
-  id: z.string(),
+  id: z.enum(ROLE_IDS),
   title: z.string(),
   provider: z.enum(["claude", "codex", "gemini"]),
   model: z.string().optional(),
@@ -25,7 +26,7 @@ const RoleFrontmatter = z.object({
 });
 
 export interface RoleSpec {
-  id: string;
+  id: RoleId;
   title: string;
   provider: ProviderId;
   model?: string;
@@ -38,23 +39,35 @@ export interface RoleSpec {
   instructions: string;
 }
 
-export function loadRole(id: string): RoleSpec {
+export function loadRole(id: RoleId): RoleSpec {
   const file = join(FACTORY_ROOT, "roles", `${id}.md`);
   let raw: string;
+
   try {
     raw = readFileSync(file, "utf8");
   } catch {
     throw new FactoryError("Fatal", `role file not found: ${file}`);
   }
+
   const match = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+
   if (!match) throw new FactoryError("Fatal", `${file} has no YAML frontmatter`);
+
   const parsed = RoleFrontmatter.safeParse(parse(match[1] ?? ""));
+
   if (!parsed.success) {
     throw new FactoryError("Fatal", `invalid frontmatter in ${file}: ${parsed.error.message}`);
   }
+
   const fm = parsed.data;
+
+  if (fm.id !== id) {
+    throw new FactoryError("Fatal", `${file} declares id "${fm.id}", expected "${id}"`);
+  }
+
   const config = loadPipelineConfig();
   const override = config.roles[id] ?? {};
+
   return {
     id: fm.id,
     title: fm.title,

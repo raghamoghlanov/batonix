@@ -32,20 +32,26 @@ export class ClaudeAdapter implements AgentAdapter {
       "--permission-mode",
       "dontAsk",
     ];
+
     if (task.model) args.push("--model", task.model);
+
     if (task.allowedTools?.length) {
       // --tools: what the agent can see at all (so e.g. BA has no Bash, not even read-only);
       // --allowedTools: what runs without a permission prompt (may carry patterns like "Bash(git *)").
       const baseTools = [...new Set(task.allowedTools.map((t) => t.replace(/\(.*\)$/, "")))];
+
       args.push("--tools", baseTools.join(","), "--allowedTools", task.allowedTools.join(","));
     }
+
     // Claude lets us choose the session id up front, so resume never depends on parsing output.
     args.push(task.resume ? "--resume" : "--session-id", task.sessionId);
+
     return args;
   }
 
   async doctor(): Promise<DoctorCheck[]> {
     const version = await runCommand(this.bin, ["--version"]);
+
     return [
       {
         name: "claude CLI installed",
@@ -70,9 +76,11 @@ export class ClaudeAdapter implements AgentAdapter {
     });
 
     let stderr = "";
+
     child.stderr.on("data", (d: Buffer) => {
       stderr += d.toString();
     });
+
     const exited = new Promise<{ code: number | null; signal: string | null; error?: Error }>(
       (resolve) => {
         child.once("error", (error) => resolve({ code: null, signal: null, error }));
@@ -81,6 +89,7 @@ export class ClaudeAdapter implements AgentAdapter {
     );
 
     let timedOut = false;
+
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGTERM");
@@ -88,23 +97,30 @@ export class ClaudeAdapter implements AgentAdapter {
 
     let result: ClaudeResult | undefined;
     let rateLimit: RateLimitInfo | undefined;
+
     try {
       const lines = createInterface({ input: child.stdout });
+
       for await (const line of lines) {
         if (!line.trim()) continue;
         if (task.logFile) appendFileSync(task.logFile, `${line}\n`);
+
         let obj: Record<string, unknown>;
+
         try {
           obj = JSON.parse(line);
         } catch {
           continue;
         }
+
         if (obj.type === "result") {
           result = obj as unknown as ClaudeResult;
           continue;
         }
+
         for (const event of parseClaudeEvent(obj)) {
           if (event.type === "rate_limit") rateLimit = event;
+
           yield event;
         }
       }
@@ -113,8 +129,10 @@ export class ClaudeAdapter implements AgentAdapter {
     }
 
     const exit = await exited;
+
     if (exit.error) {
       const notFound = (exit.error as NodeJS.ErrnoException).code === "ENOENT";
+
       yield {
         type: "error",
         error: new FactoryError(
@@ -122,8 +140,10 @@ export class ClaudeAdapter implements AgentAdapter {
           notFound ? `claude CLI not found (${this.bin})` : exit.error.message,
         ),
       };
+
       return;
     }
+
     if (timedOut) {
       yield {
         type: "error",
@@ -131,12 +151,16 @@ export class ClaudeAdapter implements AgentAdapter {
           code: "timeout",
         }),
       };
+
       return;
     }
+
     if (result && !result.is_error && result.subtype === "success") {
       yield { type: "done", summary: result.result ?? "", durationMs: result.duration_ms };
+
       return;
     }
+
     yield {
       type: "error",
       error: classifyClaudeFailure({
@@ -173,10 +197,12 @@ export function parseClaudeEvent(obj: Record<string, unknown>): AgentEvent[] {
       },
     ];
   }
+
   if (obj.type === "rate_limit_event") {
     const info = (obj.rate_limit_info ?? {}) as Record<string, unknown>;
     const windows = (info.unifiedWindows ?? {}) as Record<string, { utilization?: number }>;
     const window = windows[String(info.rateLimitType)];
+
     return [
       {
         type: "rate_limit",
@@ -186,9 +212,11 @@ export function parseClaudeEvent(obj: Record<string, unknown>): AgentEvent[] {
       },
     ];
   }
+
   if (obj.type === "assistant") {
     const message = obj.message as { content?: Array<Record<string, unknown>> } | undefined;
     const events: AgentEvent[] = [];
+
     for (const block of message?.content ?? []) {
       if (block.type === "tool_use") {
         events.push({
@@ -200,15 +228,19 @@ export function parseClaudeEvent(obj: Record<string, unknown>): AgentEvent[] {
         events.push({ type: "text", text: block.text });
       }
     }
+
     return events;
   }
+
   return [];
 }
 
 function describeToolInput(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
+
   const i = input as Record<string, unknown>;
   const value = i.file_path ?? i.command ?? i.pattern ?? i.path ?? i.url ?? i.description;
+
   return typeof value === "string" ? value.split("\n")[0]?.slice(0, 120) : undefined;
 }
 
@@ -235,6 +267,7 @@ export function classifyClaudeFailure(f: ClaudeFailure): FactoryError {
       resetsAt: f.rateLimit?.resetsAt,
     });
   }
+
   if (
     /\/login|not logged in|please log in|oauth token|invalid api key|authentication_error|\b401\b/.test(
       lower,
@@ -244,14 +277,17 @@ export function classifyClaudeFailure(f: ClaudeFailure): FactoryError {
       hint: f.loginHint,
     });
   }
+
   if (/no conversation found|session .*not found/.test(lower)) {
     return new FactoryError("Transient", "agent session not found", {
       code: "session_not_found",
     });
   }
+
   if (/unknown option|invalid model|not a valid model|error: option/.test(lower)) {
     return new FactoryError("Fatal", `invalid claude launch options: ${short}`);
   }
+
   // Crashes, overload, network errors and anything unrecognized: bounded retries.
   return new FactoryError("Transient", short, {
     code: f.signal ? `signal_${f.signal}` : undefined,

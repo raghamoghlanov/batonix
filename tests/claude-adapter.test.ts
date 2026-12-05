@@ -20,6 +20,7 @@ describe("parseClaudeEvent", () => {
         content: [{ type: "tool_use", name: "Write", input: { file_path: "docs/01-prd.md" } }],
       },
     });
+
     expect(events).toEqual([{ type: "tool", name: "Write", detail: "docs/01-prd.md" }]);
   });
 
@@ -35,6 +36,7 @@ describe("parseClaudeEvent", () => {
         },
       },
     });
+
     expect(events).toEqual([
       { type: "rate_limit", status: "allowed", resetsAt: 1796476200, utilization: 0.66 },
     ]);
@@ -49,6 +51,7 @@ describe("classifyClaudeFailure", () => {
       ...base,
       rateLimit: { type: "rate_limit", status: "rejected", resetsAt: 1796476200 },
     });
+
     expect(err.kind).toBe("RateLimit");
     expect(err.resetsAt).toBe(1796476200);
   });
@@ -65,6 +68,7 @@ describe("classifyClaudeFailure", () => {
       stderr: "Invalid API key · Please run /login",
       loginHint: "run /login",
     });
+
     expect(err.kind).toBe("AuthExpired");
     expect(err.hint).toBe("run /login");
   });
@@ -74,6 +78,7 @@ describe("classifyClaudeFailure", () => {
       ...base,
       stderr: "No conversation found with session ID: x",
     });
+
     expect(err.kind).toBe("Transient");
     expect(err.code).toBe("session_not_found");
   });
@@ -93,7 +98,7 @@ describe("classifyClaudeFailure", () => {
 
 describe("ClaudeAdapter.buildArgs", () => {
   const task = {
-    role: "ba",
+    role: "business-analyst" as const,
     cwd: "/tmp",
     prompt: "do it",
     systemPrompt: "you are BA",
@@ -105,8 +110,10 @@ describe("ClaudeAdapter.buildArgs", () => {
 
   it("creates a new session with a fixed id", () => {
     const args = new ClaudeAdapter().buildArgs({ ...task, resume: false });
+
     expect(args).toContain("--session-id");
     expect(args).not.toContain("--resume");
+
     expect(args.slice(args.indexOf("--allowedTools"), args.indexOf("--allowedTools") + 2)).toEqual([
       "--allowedTools",
       "Read,Write",
@@ -119,12 +126,14 @@ describe("ClaudeAdapter.buildArgs", () => {
       allowedTools: ["Read", "Bash(npm test)", "Bash(git status)"],
       resume: false,
     });
+
     expect(args[args.indexOf("--tools") + 1]).toBe("Read,Bash");
     expect(args[args.indexOf("--allowedTools") + 1]).toBe("Read,Bash(npm test),Bash(git status)");
   });
 
   it("resumes the same session", () => {
     const args = new ClaudeAdapter().buildArgs({ ...task, resume: true });
+
     expect(args.slice(-2)).toEqual(["--resume", task.sessionId]);
   });
 });

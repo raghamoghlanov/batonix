@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import type { RoleId } from "../orchestrator/role-ids.ts";
 
 /** Agents commit under their role so `git log` shows who did what. */
 export interface Author {
@@ -6,7 +7,7 @@ export interface Author {
   email: string;
 }
 
-export function roleAuthor(role: string): Author {
+export function roleAuthor(role: RoleId): Author {
   return { name: `factory/${role}`, email: `${role}@factory.local` };
 }
 
@@ -14,6 +15,7 @@ export function git(dir: string, args: string[], author?: Author): string {
   const identity = author
     ? ["-c", `user.name=${author.name}`, "-c", `user.email=${author.email}`]
     : [];
+
   return execFileSync("git", [...identity, ...args], {
     cwd: dir,
     encoding: "utf8",
@@ -32,7 +34,9 @@ export function isDirty(dir: string): boolean {
 /** Stages everything and commits; returns false when there was nothing to commit. */
 export function commitAll(dir: string, message: string, author?: Author): boolean {
   if (!isDirty(dir)) return false;
+
   git(dir, ["add", "-A"]);
+
   try {
     git(dir, ["commit", "-q", "-m", message], author);
   } catch {
@@ -43,6 +47,7 @@ export function commitAll(dir: string, message: string, author?: Author): boolea
       author ?? { name: "factory/human", email: "human@factory.local" },
     );
   }
+
   return true;
 }
 

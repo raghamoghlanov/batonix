@@ -14,7 +14,9 @@ const API_KEY_VARS = [
 
 export function childEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
+
   for (const name of API_KEY_VARS) delete env[name];
+
   return env;
 }
 
@@ -26,12 +28,15 @@ export function runCommand(
     const child = spawn(bin, args, { env: childEnv(), stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+
     child.stdout.on("data", (d: Buffer) => {
       stdout += d.toString();
     });
+
     child.stderr.on("data", (d: Buffer) => {
       stderr += d.toString();
     });
+
     child.once("error", () => resolve({ ok: false, stdout, stderr }));
     child.once("close", (code) => resolve({ ok: code === 0, stdout, stderr }));
   });

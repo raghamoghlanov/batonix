@@ -13,19 +13,24 @@ export function taskPrompt(
     "The working directory is the product repo root. Shared project rules are in AGENTS.md.",
     "",
   ];
+
   if (role.inputs.length) {
     lines.push("First read the input documents:", ...role.inputs.map((i) => `- ${i}`), "");
   }
+
   if (role.outputs.length) {
     lines.push("Your output is these files:", ...role.outputs.map((o) => `- ${o}`));
+
     if (role.template) {
       lines.push(
         `Follow the template .factory/templates/${role.template} strictly:`,
         'keep every "## …" heading verbatim and fill in every section.',
       );
     }
+
     lines.push("");
   }
+
   if (opts.feedback) {
     lines.push(
       "IMPORTANT: the customer sent the previous version back for rework. Their comment:",
@@ -34,6 +39,7 @@ export function taskPrompt(
       "",
     );
   }
+
   if (opts.problems?.length) {
     lines.push(
       "The previous attempt failed automatic validation:",
@@ -41,10 +47,12 @@ export function taskPrompt(
       "",
     );
   }
+
   lines.push(
     "Work autonomously: there is no one to ask. Record anything unclear in the document (open questions section).",
     "At the end reply briefly (up to 5 lines): what was done and which files were created.",
   );
+
   return lines.join("\n");
 }
 

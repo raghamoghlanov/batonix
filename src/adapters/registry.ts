@@ -12,12 +12,14 @@ const adapters: Partial<Record<ProviderId, AgentAdapter>> = {
 
 export function getAdapter(id: ProviderId): AgentAdapter {
   const adapter = adapters[id];
+
   if (!adapter) {
     throw new FactoryError(
       "Fatal",
       `provider "${id}" is not connected yet. Available: ${Object.keys(adapters).join(", ")}`,
     );
   }
+
   return adapter;
 }
 

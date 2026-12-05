@@ -4,6 +4,7 @@ import { formatResetTime } from "./errors.ts";
 /** Terminal progress output. Plain ANSI, no UI framework. */
 const color = (code: number) => (s: string) =>
   process.stdout.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s;
+
 export const dim = color(2);
 export const bold = color(1);
 export const green = color(32);
@@ -13,6 +14,7 @@ export const cyan = color(36);
 
 function elapsed(startedAt: number): string {
   const s = Math.round((Date.now() - startedAt) / 1000);
+
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 

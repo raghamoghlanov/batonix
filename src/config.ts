@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
+import { ROLE_IDS } from "./orchestrator/role-ids.ts";
 
 /** Root of the factory repo (roles/, templates/, pipelines/ live here). */
 export const FACTORY_ROOT = resolve(import.meta.dirname, "..");
@@ -23,7 +24,7 @@ const PipelineConfig = z.object({
       transient_retries: z.number().int().nonnegative().default(3),
     })
     .default({ max_attempts: 3, timeout_minutes: 30, transient_retries: 3 }),
-  roles: z.record(z.string(), RoleOverride).default({}),
+  roles: z.partialRecord(z.enum(ROLE_IDS), RoleOverride).default({}),
   gates: z.record(z.string(), z.boolean()).default({}),
 });
 
@@ -34,8 +35,10 @@ let cached: PipelineConfig | undefined;
 
 export function loadPipelineConfig(): PipelineConfig {
   if (cached) return cached;
+
   const file = process.env.FACTORY_PIPELINE ?? join(FACTORY_ROOT, "pipelines", "default.yaml");
   cached = PipelineConfig.parse(parse(readFileSync(file, "utf8")) ?? {});
+
   return cached;
 }
 

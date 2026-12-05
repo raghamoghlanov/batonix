@@ -45,6 +45,7 @@ export function buildGraph() {
 export function openGraph(project: Project) {
   const checkpointer = SqliteSaver.fromConnString(project.dbPath);
   const graph = buildGraph().compile({ checkpointer });
+
   return {
     graph,
     config: { configurable: { thread_id: project.threadId } },

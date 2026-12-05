@@ -28,21 +28,27 @@ export function projectAt(dir: string): Project {
   const abs = resolve(dir);
   const slug = basename(abs);
   const factoryDir = join(abs, ".factory");
+
   return { slug, dir: abs, factoryDir, dbPath: join(factoryDir, "checkpoints.db"), threadId: slug };
 }
 
 /** Accepts a path, a slug inside the workspace, or nothing (current directory). */
 export function resolveProject(arg?: string): Project {
   const candidates = arg ? [resolve(arg), join(workspaceDir(), arg)] : [process.cwd()];
+
   for (const dir of candidates) {
     if (existsSync(join(dir, ".factory"))) return projectAt(dir);
   }
+
   if (!arg) {
     const ws = workspaceDir();
+
     const projects = existsSync(ws)
       ? readdirSync(ws).filter((d) => existsSync(join(ws, d, ".factory")))
       : [];
+
     if (projects.length === 1 && projects[0]) return projectAt(join(ws, projects[0]));
+
     throw new FactoryError(
       "Fatal",
       projects.length
@@ -50,6 +56,7 @@ export function resolveProject(arg?: string): Project {
         : "project not found: run `factory run <idea.md>`",
     );
   }
+
   throw new FactoryError(
     "Fatal",
     `project "${arg}" not found (neither a path nor a name in ${workspaceDir()})`,
@@ -71,9 +78,12 @@ export function initProject(
   opts: { name?: string; workspace?: string },
 ): Project {
   const idea = resolve(ideaPath);
+
   if (!existsSync(idea)) throw new FactoryError("Fatal", `idea file not found: ${idea}`);
+
   const slug = slugify(opts.name ?? basename(idea, extname(idea)));
   const dir = join(workspaceDir(opts.workspace), slug);
+
   if (existsSync(join(dir, ".factory"))) {
     throw new FactoryError(
       "Fatal",
@@ -82,9 +92,11 @@ export function initProject(
   }
 
   const project = projectAt(dir);
+
   mkdirSync(join(dir, "docs"), { recursive: true });
   mkdirSync(join(project.factoryDir, "runs"), { recursive: true });
   mkdirSync(join(project.factoryDir, "templates"), { recursive: true });
+
   if (!existsSync(join(dir, ".git"))) git(dir, ["init", "-q", "-b", "main"]);
 
   writeFileSync(join(dir, "docs", "00-idea.md"), readFileSync(idea, "utf8"));
@@ -92,6 +104,7 @@ export function initProject(
   copyFileSync(join(FACTORY_ROOT, "templates", "AGENTS.md"), join(dir, "AGENTS.md"));
   symlinkSync("AGENTS.md", join(dir, "CLAUDE.md"));
   writeFileSync(join(dir, ".gitignore"), ".factory/\nnode_modules/\n.DS_Store\n");
+
   // Layer 3: artifact templates, readable by agents but kept out of the product history.
   for (const file of readdirSync(join(FACTORY_ROOT, "templates"))) {
     if (file !== "AGENTS.md") {
@@ -101,9 +114,11 @@ export function initProject(
       );
     }
   }
+
   commitAll(dir, "factory: idea and project rules", {
     name: "factory",
     email: "factory@factory.local",
   });
+
   return project;
 }

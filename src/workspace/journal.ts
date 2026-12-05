@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FactoryErrorInfo } from "../orchestrator/errors.ts";
+import type { RoleId } from "../orchestrator/role-ids.ts";
 import type { Project } from "./project.ts";
 
 /**
@@ -40,7 +41,7 @@ export class Journal {
       : {};
   }
 
-  get(stage: string): JournalEntry | undefined {
+  get(stage: RoleId): JournalEntry | undefined {
     return this.read()[stage];
   }
 
@@ -48,17 +49,21 @@ export class Journal {
     return this.read();
   }
 
-  set(stage: string, entry: Omit<JournalEntry, "updatedAt">): JournalEntry {
+  set(stage: RoleId, entry: Omit<JournalEntry, "updatedAt">): JournalEntry {
     const data = this.read();
     const full = { ...entry, updatedAt: new Date().toISOString() };
+
     data[stage] = full;
     writeFileSync(this.file, `${JSON.stringify(data, null, 2)}\n`);
+
     return full;
   }
 
-  update(stage: string, patch: Partial<JournalEntry>): JournalEntry {
+  update(stage: RoleId, patch: Partial<JournalEntry>): JournalEntry {
     const current = this.get(stage);
+
     if (!current) throw new Error(`journal: no entry for ${stage}`);
+
     return this.set(stage, { ...current, ...patch });
   }
 }

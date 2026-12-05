@@ -60,6 +60,7 @@ export class FactoryError extends Error {
 
 export function formatResetTime(resetsAt?: number): string {
   if (!resetsAt) return "unknown";
+
   return new Date(resetsAt * 1000).toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",

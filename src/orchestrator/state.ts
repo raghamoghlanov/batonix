@@ -1,4 +1,5 @@
 import { Annotation } from "@langchain/langgraph";
+import type { RoleId } from "./role-ids.ts";
 
 export type StageStatus = "done" | "paused" | "blocked";
 
@@ -12,7 +13,7 @@ export interface GateRecord {
 /** Why the graph stopped mid-way and what the human must do. */
 export interface PauseInfo {
   kind: "rate_limit" | "auth" | "blocked";
-  stage: string;
+  stage: RoleId;
   message: string;
   resetsAt?: number;
   hint?: string;
@@ -22,7 +23,7 @@ export interface PauseInfo {
 export interface GatePayload {
   kind: "gate";
   gate: string;
-  stage: string;
+  stage: RoleId;
   artifacts: string[];
 }
 
