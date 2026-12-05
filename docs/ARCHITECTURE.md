@@ -29,7 +29,7 @@ There are **two repositories**:
 - **The factory repo** (this one). It holds the orchestrator code, the role descriptions
   (`roles/`), the document templates (`templates/`) and the settings
   (`pipelines/default.yaml`).
-- **A product repo**. Created by `factory run` in `~/factory-workspace/<name>`, one per idea.
+- **A product repo**. Created by `factory run` in `~/Home/github/factory-workspace/<name>`, one per idea.
   Agents write documents and code there, and the factory keeps its own state in the
   `.factory/` folder.
 
@@ -545,7 +545,7 @@ Terminal questions go through `withTerminal` (opens and always closes readline) 
 (`package.json` → `"bin": { "factory": "src/cli.ts" }`). The top of the file is a table of
 commands (`commander`); each command points to a named handler function defined further down
 (`runIdea`, `resumeProject`, `decideGate`, `abortPipeline`, `showStatus`, `showLogs`,
-`checkSetup`).
+`listAllProjects`, `checkSetup`).
 
 | Command | What it calls |
 |---|---|
@@ -556,6 +556,7 @@ commands (`commander`); each command points to a named handler function defined 
 | `factory resume [project]` | Looks at `inspect()` and picks a case (see below). |
 | `factory abort [project]` | Only for a pause or block: `Command({ resume: { action: "abort" } })`. |
 | `factory logs <role> [project]` | Reads `.factory/runs/<role>.jsonl` (Claude's raw output) and prints the tool calls and text. |
+| `factory list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
 | `factory doctor` | Calls `doctor()` on every adapter: CLI installed, no API key set. |
 
 `resume` handles four cases:
@@ -656,6 +657,7 @@ never allow that.
   `copyArtifactTemplates` (into `.factory/templates/`), then the first commit.
 - `resolveProject(arg)` finds a project from the CLI argument: a path or a name in the
   workspace; without an argument, the current folder or the only project in the workspace.
+- `listProjects()` returns every folder in the workspace that has a `.factory/` folder.
 - `Project` holds the paths: `dir`, `factoryDir` (`.factory`), `dbPath` (`checkpoints.db`),
   `threadId`.
 
@@ -759,7 +761,7 @@ Why there are two levels:
 
 ## 12. What is on disk
 
-Product repo (`~/factory-workspace/<name>/`):
+Product repo (`~/Home/github/factory-workspace/<name>/`):
 
 ```
 docs/00-idea.md            the original idea (agents do not change it)
@@ -773,6 +775,17 @@ CLAUDE.md -> AGENTS.md     so Claude Code reads them automatically
   templates/prd.md         document templates (layer 3)
   runs/business-analyst.jsonl   Claude's raw output, for factory logs
 ```
+
+There is no central database: every project keeps its own state in its own `.factory/`
+folder. `factory list` finds projects by scanning the workspace for folders that have one.
+
+Cleaning up:
+
+| Goal | What to delete |
+|---|---|
+| Remove a project completely | the whole product repo folder (`~/Home/github/factory-workspace/<name>`) |
+| Run a project's pipeline again from the start, keeping the git history | `.factory/checkpoints.db` and `.factory/journal.json`; the next `factory resume` starts from the first stage |
+| Free space from old agent logs | `.factory/runs/*.jsonl` |
 
 Factory repo:
 

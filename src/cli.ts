@@ -11,7 +11,7 @@ import { isRoleId, ROLE_IDS, type RoleId } from "./orchestrator/role-ids.ts";
 import type { InterruptPayload, StageStatus } from "./orchestrator/state.ts";
 import { drive, handleInterrupt, inspect } from "./runner.ts";
 import { Journal, type JournalEntry } from "./workspace/journal.ts";
-import { initProject, type Project, resolveProject } from "./workspace/project.ts";
+import { initProject, listProjects, type Project, resolveProject } from "./workspace/project.ts";
 
 // --- Commands -----------------------------------------------------------------
 
@@ -68,6 +68,11 @@ cli
   .argument("[project]", "project path or name")
   .option("-n, --lines <n>", "how many recent actions to show", "40")
   .action(showLogs);
+
+cli
+  .command("list")
+  .description("list all projects in the workspace and where each one stands")
+  .action(listAllProjects);
 
 cli
   .command("doctor")
@@ -201,6 +206,27 @@ function whereStoppedLine(
   if (hasStarted) return `${green("■")} Pipeline finished`;
 
   return undefined;
+}
+
+// --- list -------------------------------------------------------------------
+
+async function listAllProjects() {
+  const projects = listProjects();
+
+  if (projects.length === 0) {
+    console.log(dim(`no projects in ${workspaceDir()}: run factory run <idea.md>`));
+
+    return;
+  }
+
+  for (const project of projects) console.log(await projectLine(project));
+}
+
+async function projectLine(project: Project): Promise<string> {
+  const { snapshot, interrupt, started } = await inspect(project);
+  const state = whereStoppedLine(interrupt, snapshot.next, started) ?? dim("not started");
+
+  return `${bold(project.slug.padEnd(24))} ${state}\n${" ".repeat(25)}${dim(project.dir)}`;
 }
 
 // --- logs ---------------------------------------------------------------------

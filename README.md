@@ -16,7 +16,8 @@ factory doctor                               # claude is installed, no API keys
 ## Usage
 
 ```bash
-factory run ./idea.md --name habit-tracker   # creates ~/factory-workspace/habit-tracker and runs the pipeline
+factory run ./idea.md --name habit-tracker   # creates ~/Home/github/factory-workspace/habit-tracker and runs the pipeline
+factory list                                 # all projects and where each one stands
 factory status habit-tracker                 # where the pipeline is now
 factory approve habit-tracker                # approve the gate
 factory reject habit-tracker -m "what to fix"

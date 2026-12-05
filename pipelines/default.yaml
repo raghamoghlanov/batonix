@@ -2,7 +2,7 @@
 # this file only parametrizes it.
 
 # Where product repos are created (one folder per idea).
-workspace: ~/factory-workspace
+workspace: ~/Home/github/factory-workspace
 
 defaults:
   max_attempts: 3 # validation failures before a stage is "blocked"

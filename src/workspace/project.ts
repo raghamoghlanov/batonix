@@ -71,6 +71,11 @@ function projectsInWorkspace(): string[] {
     .filter(isProjectDir);
 }
 
+/** Every product repo in the workspace, sorted by name. */
+export function listProjects(): Project[] {
+  return projectsInWorkspace().sort().map(projectAt);
+}
+
 function isProjectDir(dir: string): boolean {
   return existsSync(join(dir, ".factory"));
 }

@@ -16,7 +16,7 @@ const RoleOverride = z.object({
 });
 
 const PipelineConfig = z.object({
-  workspace: z.string().default("~/factory-workspace"),
+  workspace: z.string().default("~/Home/github/factory-workspace"),
   defaults: z
     .object({
       max_attempts: z.number().int().positive().default(3),
