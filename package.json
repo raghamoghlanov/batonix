@@ -12,6 +12,7 @@
   },
   "scripts": {
     "factory": "node src/cli.ts",
+    "fake": "sh tests/fake-agent/factory-fake.sh",
     "lint": "biome check .",
     "format": "biome format --write .",
     "typecheck": "tsc --noEmit",

@@ -4,6 +4,8 @@ import { changedBetween, changedSince } from "../../workspace/git.ts";
 import type { JournalEntry } from "../../workspace/journal.ts";
 import {
   COMMANDS_FILE,
+  type CommandName,
+  type CommandResult,
   commandProblem,
   type ProductCommands,
   readProductCommands,
@@ -14,6 +16,7 @@ import { TASKS_DIR } from "../artifacts/tasks.ts";
 import { validateArtifact } from "../artifacts/validate.ts";
 import { FactoryError } from "../errors.ts";
 import type { CurrentTask, FactoryStateT, FactoryUpdate } from "../graph/state.ts";
+import { progress } from "../progress.ts";
 import type { TaskRoleId } from "../roles/role-ids.ts";
 import { pauseStage, runStage, type Stage, stageBase } from "./stage-runner.ts";
 
@@ -95,7 +98,7 @@ function qaProblems(task: CurrentTask, entry: JournalEntry): string[] {
   const installProblems = runInstall(task.worktree, commands);
 
   if (installProblems.length > 0) return installProblems;
-  if (!runProductCommand(task.worktree, commands.test).ok) return [];
+  if (!runAndReport(task.worktree, "test", commands.test).ok) return [];
 
   return [`the tests pass without the implementation: they must fail until ${task.id} is built`];
 }
@@ -172,7 +175,7 @@ function checkProblems(dir: string): string[] {
   if (installProblems.length > 0) return installProblems;
 
   return (["check", "test"] as const).flatMap((name) => {
-    const result = runProductCommand(dir, commands[name]);
+    const result = runAndReport(dir, name, commands[name]);
 
     return result.ok ? [] : [commandProblem(name, commands[name], result)];
   });
@@ -181,9 +184,22 @@ function checkProblems(dir: string): string[] {
 function runInstall(dir: string, commands: ProductCommands): string[] {
   if (!commands.install) return [];
 
-  const result = runProductCommand(dir, commands.install);
+  const result = runAndReport(dir, "install", commands.install);
 
   return result.ok ? [] : [commandProblem("install", commands.install, result)];
+}
+
+/** Product commands can take minutes: say what runs and how it ended. */
+function runAndReport(dir: string, name: CommandName, command: string): CommandResult {
+  const startedAt = Date.now();
+
+  progress.commandStart(name, command);
+
+  const result = runProductCommand(dir, command);
+
+  progress.commandDone(name, result.ok, startedAt);
+
+  return result;
 }
 
 // --- Reviewer -----------------------------------------------------------------

@@ -444,7 +444,7 @@ The steps, in the order the file defines them:
 | Function | What it does |
 |---|---|
 | `startOrContinueRun` | A journal entry with `status: "running"` means the last run never finished: `continueRun` keeps the **same agent session** in mode `interrupted` or `quality`. A finished entry plus feedback for the role (a gate rejection, review findings) → `reviseRun` continues **the same session** in mode `revision`, so the agent keeps its context. Otherwise `startRun`: new `sessionId`, `headBefore` = current HEAD of `cwd`, attempt 1, mode `fresh`. |
-| `runAgentOnce` | Builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: `session` → `markSessionStarted`, `tool` → printed, `done` / `error` → remembered. |
+| `runAgentOnce` | Shows the live line (`progress.agentStarted` / `agentStopped`) around `readAgentRun`, which builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: every event → printed, `session` → `markSessionStarted`, `done` / `error` → remembered. |
 | `promptFor` | A new session gets `taskPrompt` (full task); a resumed one gets `revisionPrompt`, `qualityPrompt` or `interruptedPrompt`. |
 | `reactToError` | A flat list of reactions, see below. Returns `stop(update)` or `retry(run)`. |
 | `retryWithProblems` | Attempt + 1, mode `quality`, the problems go into the next prompt. |
@@ -662,15 +662,35 @@ validation is handled directly in the node's loop, and exhausted attempts become
 
 ### progress.ts
 
-Terminal output only:
+Terminal output only. What an agent run looks like:
+
+```
+◐ architect          claude/opus
+    › Reading the PRD and the UX spec to map the entities
+    ▸ Read docs/01-prd.md
+    ▸ Write docs/04-architecture.md
+    ⚠ subscription limit: allowed_warning, 82% used, resets at 08:00
+    ↳ Wrote the architecture: Node CLI, SQLite, 6 components.
+✔ architect          claude/opus  5m00s  docs/04-architecture.md
+    ⋯ working 2m10s, last activity 40s ago        ← live line while the agent runs
+```
 
 | Method | Output |
 |---|---|
 | `stageStart` | `◐ business-analyst   claude/opus` |
-| `agentEvent` | `    ▸ Write docs/01-prd.md` (the agent's tool calls), limit warnings |
+| `agentStarted` / `agentStopped` | start and stop the live line around one agent run (`runAgentOnce` in the stage runner) |
+| `agentEvent` | `›` the first line of a message from the agent; `▸` a tool call, with paths inside the agent's folder shown relative to it; `⚠` a limit warning, only when its status changes; `↳` up to 3 lines of the agent's final reply |
 | `stageDone` | `✔ business-analyst   claude/opus  1m23s  docs/01-prd.md` |
+| `commandStart` / `commandDone` | `⚙ test: npm test …` then `✔ test passed in 0m12s`: the orchestrator running a product command in a task stage |
 | `retry` | `  ↻ business-analyst: validation failed: …` |
 | `error` | `✘ …` |
+
+The live line exists so a quiet agent (thinking, or writing a long file) does not look
+stuck. In a terminal it is redrawn in place every second; every other line first wipes it
+(`print`), and the next tick draws it again below. Without a terminal there is no redrawing:
+a `⋯ working …` line is printed after each minute of silence instead. The product commands
+run synchronously, so the live line is off while they run; `commandStart` / `commandDone`
+cover that time.
 
 Colors are used only when the output goes to a terminal (`process.stdout.isTTY`).
 
@@ -1087,3 +1107,10 @@ end-to-end tests replace the agent CLI:
 
 The test pipeline sets `transient_retries: 0`, so a crashing fake fails the test at once
 instead of waiting through the backoff. The whole file runs in a few seconds.
+
+To run the flow by hand with the fake, `npm run fake` calls `tests/fake-agent/factory-fake.sh`.
+It sets `FACTORY_CLAUDE_BIN`, a separate workspace (`$TMPDIR/factory-fake-ws` unless
+`FACTORY_WORKSPACE` is set) and `FAKE_CLAUDE_STATE` inside it. Without arguments, or with an
+idea file, it starts a new project `fake-HHMMSS` with fresh scenario markers; any other
+arguments are passed to `factory` with the same environment (`npm run fake -- approve
+fake-134501`). `FAKE_CLAUDE_SCENARIO` works here too.

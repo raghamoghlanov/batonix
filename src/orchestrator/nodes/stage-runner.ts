@@ -176,7 +176,21 @@ function reviseRun(stage: Stage, previous: JournalEntry): StageRun {
 
 // --- Running the agent --------------------------------------------------------
 
+/** One agent run, with the live "working…" line shown while it lasts. */
 async function runAgentOnce(
+  stage: Stage,
+  run: StageRun,
+): Promise<{ entry: JournalEntry; error?: FactoryError }> {
+  progress.agentStarted(stage.cwd);
+
+  try {
+    return await readAgentRun(stage, run);
+  } finally {
+    progress.agentStopped();
+  }
+}
+
+async function readAgentRun(
   stage: Stage,
   run: StageRun,
 ): Promise<{ entry: JournalEntry; error?: FactoryError }> {

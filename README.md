@@ -81,3 +81,14 @@ npm test        # vitest
 
 `npm test` includes end-to-end runs of the whole pipeline with a fake agent
 (`tests/fake-agent/fake-claude.ts` in place of `claude`): no subscription is used.
+
+To watch the whole flow yourself without spending the subscription:
+
+```bash
+npm run fake                                         # new project from examples/mockidea.md
+npm run fake -- approve fake-134501                  # any factory command, with the fake agent
+FAKE_CLAUDE_SCENARIO=review-changes npm run fake     # with a misbehaviour
+```
+
+Fake projects go to `$TMPDIR/factory-fake-ws` (or `$FACTORY_WORKSPACE`). Keep using
+`npm run fake -- …` for them: plain `factory` would run the real `claude`.
