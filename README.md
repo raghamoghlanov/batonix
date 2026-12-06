@@ -16,7 +16,7 @@ batonix run ./idea.md --name plant-reminder
 
 > **Status: early alpha (0.1).** The whole pipeline from idea to merged code works, and so
 > do gates, resume and cost tracking. Only Claude Code is supported for now. The security
-> stage is not built yet. See the [roadmap](ROADMAP.md).
+> stage is not built yet. See the [roadmap](https://github.com/raghamoghlanov/batonix/blob/main/ROADMAP.md).
 
 ## Why Batonix
 
@@ -55,9 +55,9 @@ idea.md
 ```
 
 The orchestration is a [LangGraph](https://github.com/langchain-ai/langgraphjs) state
-machine with its state in SQLite. Each role is a markdown file in [`roles/`](roles) with
+machine with its state in SQLite. Each role is a markdown file in [`roles/`](https://github.com/raghamoghlanov/batonix/tree/main/packages/assets/roles) with
 frontmatter (model, tools, inputs, outputs, template) and the agent's instructions. A
-detailed walkthrough of the code is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+detailed walkthrough of the code is in [docs/ARCHITECTURE.md](https://github.com/raghamoghlanov/batonix/blob/main/docs/ARCHITECTURE.md).
 
 ## Requirements
 
@@ -101,9 +101,9 @@ without asking and ignore the flag.
 ```bash
 git clone https://github.com/raghamoghlanov/batonix.git
 cd batonix
-npm ci
-npm run build
-npm install -g .
+pnpm install
+pnpm build
+npm install -g ./apps/cli --allow-scripts=better-sqlite3
 ```
 
 </details>
@@ -111,7 +111,7 @@ npm install -g .
 ## Quick start
 
 1. Write your idea in a markdown file. A few paragraphs are enough: the problem, what the
-   product should do and who it is for. See [`examples/mockidea.md`](examples/mockidea.md).
+   product should do and who it is for. See [`examples/mockidea.md`](https://github.com/raghamoghlanov/batonix/blob/main/apps/cli/examples/mockidea.md).
 
 2. Run the pipeline:
 
@@ -157,7 +157,7 @@ the project folder or when the workspace has only one project.
 
 ## Configuration
 
-The default settings are in [`pipelines/default.yaml`](pipelines/default.yaml):
+The default settings are in [`pipelines/default.yaml`](https://github.com/raghamoghlanov/batonix/blob/main/packages/assets/pipelines/default.yaml):
 
 - `workspace`: where product repos are created (default `~/batonix-workspace`)
 - `gates`: which gates stop for a human (`prd` and `arch` on, `tasks` off)
@@ -187,49 +187,54 @@ task loop runs once per task. Before you start:
   way;
 - watch `batonix status` and `batonix cost`;
 - lower `budget` if you need part of your limits for other work;
-- try [`pipelines/smoke.yaml`](pipelines/smoke.yaml) first: every role on the cheapest
+- try [`pipelines/smoke.yaml`](https://github.com/raghamoghlanov/batonix/blob/main/packages/assets/pipelines/smoke.yaml) first: every role on the cheapest
   model, no gates, at most two tasks.
 
 ## Roadmap
 
 Next up are the security stage (scanners and a Security role), a final merge gate, pull
 requests through `gh`, and adapters for Codex CLI and Gemini CLI. The full list is in
-[ROADMAP.md](ROADMAP.md).
+[ROADMAP.md](https://github.com/raghamoghlanov/batonix/blob/main/ROADMAP.md).
 
 ## Development
 
+The repo is a [pnpm](https://pnpm.io) workspace run by [Turborepo](https://turborepo.com):
+the `batonix` command and npm package are in `apps/cli`, the orchestrator, adapters,
+workspace helpers, shared kernel and assets are internal packages in `packages/`. You need
+Node 24+ and pnpm (the version is pinned in `package.json` → `packageManager`).
+
 ```bash
-npm ci
-npm run check    # Biome + TypeScript
-npm test         # vitest, including end-to-end runs with a fake agent
-npm run batonix -- --help   # run the CLI from source, no build needed
+pnpm install
+pnpm check       # Biome + TypeScript in every package
+pnpm test        # vitest, including end-to-end runs with a fake agent
+pnpm batonix --help   # run the CLI from source, no build needed
 ```
 
-`npm test` runs the whole pipeline end to end with a fake `claude`
-([`tests/fake-agent/fake-claude.ts`](tests/fake-agent/fake-claude.ts)), so it uses no
-subscription. To watch a full run yourself without spending your subscription:
+`pnpm test` runs the whole pipeline end to end with a fake `claude`
+([`packages/fake-agent`](https://github.com/raghamoghlanov/batonix/tree/main/packages/fake-agent)), so it uses no subscription. To
+watch a full run yourself without spending your subscription:
 
 ```bash
-npm run fake                                       # a new project from examples/mockidea.md
-npm run fake -- approve fake-134501                # any batonix command, with the fake agent
-FAKE_CLAUDE_SCENARIO=review-changes npm run fake   # with a misbehaving agent
+pnpm fake                                       # a new project from apps/cli/examples/mockidea.md
+pnpm fake approve fake-134501                   # any batonix command, with the fake agent
+FAKE_CLAUDE_SCENARIO=review-changes pnpm fake   # with a misbehaving agent
 ```
 
 To check the real agents end to end as cheaply as possible (this does use your
 subscription):
 
 ```bash
-npm run smoke
+pnpm smoke
 ```
 
 ### Adding a provider
 
 1. Install the agent CLI and log in with your subscription.
-2. Write `src/adapters/<id>.ts`, following `claude.ts`.
-3. Register it in `src/adapters/registry.ts`.
-4. Set `provider: <id>` on roles, in `roles/*.md` or in the pipeline yaml.
+2. Write `packages/adapters/src/<id>.ts`, following `claude.ts`.
+3. Register it in `packages/adapters/src/registry.ts`.
+4. Set `provider: <id>` on roles, in `packages/assets/roles/*.md` or in the pipeline yaml.
 
-Rules for anyone (human or agent) changing the code are in [AGENTS.md](AGENTS.md).
+Rules for anyone (human or agent) changing the code are in [AGENTS.md](https://github.com/raghamoghlanov/batonix/blob/main/AGENTS.md).
 
 ## License
 

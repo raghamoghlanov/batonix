@@ -1,0 +1,68 @@
+{
+  "name": "batonix",
+  "version": "0.1.0",
+  "description": "Batonix: an AI software factory. Idea → PRD → architecture → tested code, orchestrated with LangGraph over subscription-based agent CLIs",
+  "license": "MIT",
+  "keywords": [
+    "ai",
+    "agents",
+    "claude-code",
+    "langgraph",
+    "orchestration",
+    "pipeline",
+    "cli",
+    "codegen"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raghamoghlanov/batonix.git",
+    "directory": "apps/cli"
+  },
+  "homepage": "https://github.com/raghamoghlanov/batonix#readme",
+  "bugs": {
+    "url": "https://github.com/raghamoghlanov/batonix/issues"
+  },
+  "type": "module",
+  "bin": {
+    "batonix": "dist/bin/cli.js"
+  },
+  "files": [
+    "dist",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "build": "tsdown",
+    "prepack": "pnpm run build && cp ../../README.md ../../LICENSE .",
+    "postpack": "rm -f README.md LICENSE",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "fake": "sh scripts/fake.sh",
+    "smoke": "sh scripts/smoke.sh"
+  },
+  "dependencies": {
+    "@langchain/core": "catalog:",
+    "@langchain/langgraph": "catalog:",
+    "@langchain/langgraph-checkpoint": "catalog:",
+    "@langchain/langgraph-checkpoint-sqlite": "catalog:",
+    "commander": "catalog:",
+    "yaml": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@batonix/adapters": "workspace:*",
+    "@batonix/assets": "workspace:*",
+    "@batonix/core": "workspace:*",
+    "@batonix/fake-agent": "workspace:*",
+    "@batonix/orchestrator": "workspace:*",
+    "@batonix/typescript-config": "workspace:*",
+    "@batonix/workspace": "workspace:*",
+    "@types/node": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

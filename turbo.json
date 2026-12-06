@@ -1,0 +1,71 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "ui": "stream",
+  "globalPassThroughEnv": [
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL"
+  ],
+  "tasks": {
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
+    "typecheck": {
+      "dependsOn": ["^transit"]
+    },
+    "test": {
+      "dependsOn": ["^transit"]
+    },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "//#biome:check": {},
+    "//#biome:fix": {
+      "cache": false
+    }
+  },
+  "boundaries": {
+    "tags": {
+      "config": {
+        "dependencies": {
+          "allow": []
+        }
+      },
+      "assets": {
+        "dependencies": {
+          "allow": ["config"]
+        }
+      },
+      "core": {
+        "dependencies": {
+          "allow": ["config", "assets"]
+        }
+      },
+      "adapters": {
+        "dependencies": {
+          "allow": ["config", "assets", "core"]
+        }
+      },
+      "workspace": {
+        "dependencies": {
+          "allow": ["config", "assets", "core"]
+        }
+      },
+      "orchestrator": {
+        "dependencies": {
+          "allow": ["config", "assets", "core", "adapters", "workspace"]
+        }
+      },
+      "testing": {
+        "dependencies": {
+          "allow": ["config"]
+        },
+        "dependents": {
+          "allow": ["app"]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "extends": "@batonix/typescript-config/base.json",
+  "include": ["src", "tests"]
+}

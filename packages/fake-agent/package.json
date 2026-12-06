@@ -1,0 +1,22 @@
+{
+  "name": "@batonix/fake-agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A stand-in for the claude CLI, for end-to-end tests and `pnpm fake`",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "fake-claude": "./src/fake-claude.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@batonix/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}
