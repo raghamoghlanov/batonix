@@ -93,3 +93,11 @@ FAKE_CLAUDE_SCENARIO=review-changes npm run fake     # with a misbehaviour
 
 Fake projects go to `$TMPDIR/factory-fake-ws` (or `$FACTORY_WORKSPACE`). Keep using
 `npm run fake -- …` for them: plain `factory` would run the real `claude`.
+
+To check the real agents end to end as cheaply as possible (a one-endpoint idea, every role
+on `haiku`, no gates, at most two tasks; it does use the subscription):
+
+```bash
+npm run smoke                          # new project from examples/smoke-idea.md
+npm run smoke -- resume smoke-134501   # any factory command, with the smoke settings
+```

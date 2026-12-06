@@ -13,11 +13,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const root = mkdtempSync(join(tmpdir(), "factory-e2e-"));
 const workspace = join(root, "ws");
 const pipeline = join(root, "pipeline.yaml");
+const PIPELINE_BRIEF = "Build the smallest thing that works.";
 
 // No transient retries: a crashing fake agent fails the test at once instead of backing off.
+// max_tasks and brief: the guards a smoke run (pipelines/smoke.yaml) relies on.
 writeFileSync(
   pipeline,
-  `workspace: ${workspace}\ndefaults: { transient_retries: 0 }\ngates: { prd: false, arch: false, tasks: false }\n`,
+  [
+    `workspace: ${workspace}`,
+    "defaults: { transient_retries: 0, max_tasks: 2 }",
+    "gates: { prd: false, arch: false, tasks: false }",
+    `brief: "${PIPELINE_BRIEF}"`,
+  ].join("\n"),
 );
 process.env.FACTORY_PIPELINE = pipeline;
 process.env.FACTORY_CLAUDE_BIN = join(import.meta.dirname, "fake-agent", "fake-claude.ts");
@@ -123,6 +130,33 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
     expect(records[0]).toMatchObject({ provider: "claude", mode: "fresh", ok: true, turns: 3 });
     expect(records[0]?.limits?.five_hour?.utilization).toBe(0.1);
     expect(totalUsage(records)).toMatchObject({ runs: 10, costUsd: 2.5, outputTokens: 1000 });
+  });
+
+  it("adds the pipeline brief to the prompt of every new session", async () => {
+    const project = newProject("brief");
+
+    await drive(project, { projectDir: project.dir });
+
+    const fresh = fakeCalls().filter((call) => !call.resume);
+
+    expect(fresh.length).toBeGreaterThan(0);
+    expect(fresh.every((call) => call.prompt.includes(PIPELINE_BRIEF))).toBe(true);
+  });
+
+  it("sends the Tech Lead back when it writes more tasks than max_tasks", async () => {
+    process.env.FAKE_CLAUDE_SCENARIO = "tech-lead-too-many-tasks";
+    const project = newProject("too-many");
+
+    await drive(project, { projectDir: project.dir });
+
+    const { values, next } = await stateOf(project);
+    const retry = callsOf("Tech Lead")[1];
+
+    expect(callsOf("Tech Lead")).toHaveLength(2);
+    expect(retry?.resume).toBe(true);
+    expect(retry?.prompt).toContain("3 task files, at most 2 allowed");
+    expect(next).toEqual([]);
+    expect(values.tasks).toEqual({ "T-001": "done", "T-002": "done" });
   });
 
   it("pauses before the next stage when the 5-hour window is past the budget", async () => {

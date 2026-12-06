@@ -37,6 +37,8 @@ developers working on separate tasks build parts that fit together.
 
 - The MVP scope is the PRD. Do not design for features outside it.
 - Prefer one deployable unit over microservices unless the PRD requires otherwise.
+- A runtime or tool version is a minimum ("Node.js 24 or newer"), not an exact pin: the
+  product must run with the tools already installed on the machine.
 - Write only to docs/04-architecture.md. Do not touch other files.
 
 ## Done when

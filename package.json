@@ -2,7 +2,7 @@
   "name": "software-ai-factory",
   "version": "0.1.0",
   "private": true,
-  "description": "AI software factory: idea → PRD → architecture → code, orchestrated with LangGraph over subscription-based agent CLIs",
+  "description": "AI software factory: idea \u2192 PRD \u2192 architecture \u2192 code, orchestrated with LangGraph over subscription-based agent CLIs",
   "type": "module",
   "bin": {
     "factory": "src/cli.ts"
@@ -13,6 +13,7 @@
   "scripts": {
     "factory": "node src/cli.ts",
     "fake": "sh tests/fake-agent/factory-fake.sh",
+    "smoke": "sh scripts/smoke.sh",
     "lint": "biome check .",
     "format": "biome format --write .",
     "typecheck": "tsc --noEmit",

@@ -79,6 +79,19 @@ describe("validateTaskFolder", () => {
     expect(validateTaskFolder(dir, "docs/tasks/", TEMPLATE)).toEqual([]);
   });
 
+  it("reports more tasks than allowed", () => {
+    const dir = projectWithTasks({
+      "T-001.md": taskFile("T-001"),
+      "T-002.md": taskFile("T-002"),
+      "T-003.md": taskFile("T-003"),
+    });
+
+    expect(validateTaskFolder(dir, "docs/tasks/", TEMPLATE, 2)).toEqual([
+      "3 task files, at most 2 allowed: merge them into fewer, larger tasks and delete the rest",
+    ]);
+    expect(validateTaskFolder(dir, "docs/tasks/", TEMPLATE, 3)).toEqual([]);
+  });
+
   it("reports an empty folder", () => {
     const dir = projectWithTasks({});
 

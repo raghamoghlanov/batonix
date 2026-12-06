@@ -19,7 +19,7 @@ export interface StageBrief {
 export function taskPrompt(
   title: string,
   brief: StageBrief,
-  opts: { feedback?: string; problems?: string[] },
+  opts: { feedback?: string; problems?: string[]; pipelineBrief?: string },
 ): string {
   return [
     `You are performing the "${title}" stage of an automated software factory.`,
@@ -28,6 +28,7 @@ export function taskPrompt(
     ...inputsSection(brief),
     ...outputsSection(brief),
     ...notesSection(brief),
+    ...pipelineBriefSection(opts.pipelineBrief),
     ...feedbackSection(opts.feedback),
     ...problemsSection(opts.problems),
     "Work autonomously: there is no one to ask. Write down anything unclear in your output.",
@@ -51,6 +52,13 @@ function notesSection(brief: StageBrief): string[] {
   if (!brief.notes.length) return [];
 
   return [...brief.notes, ""];
+}
+
+/** The pipeline's own note for every stage (pipelines/*.yaml `brief`). */
+function pipelineBriefSection(pipelineBrief: string | undefined): string[] {
+  if (!pipelineBrief?.trim()) return [];
+
+  return ["Rules of this pipeline run:", pipelineBrief.trim(), ""];
 }
 
 /** A path ending in "/" is a folder the role fills with one file per item. */

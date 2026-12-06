@@ -267,6 +267,7 @@ function promptFor(stage: Stage, run: StageRun, resume: boolean): string {
     return taskPrompt(stage.role.title, stage.brief, {
       feedback: stage.feedback,
       problems: run.entry.problems,
+      pipelineBrief: loadPipelineConfig().brief,
     });
   }
 

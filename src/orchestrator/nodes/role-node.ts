@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { loadPipelineConfig } from "../../config.ts";
 import { validateTaskFolder } from "../artifacts/tasks.ts";
 import { validateArtifact } from "../artifacts/validate.ts";
 import type { NextNode } from "../graph/graph.ts";
@@ -36,7 +37,11 @@ function documentStage(roleId: RoleId, state: FactoryStateT, nextNodeOnSuccess: 
 
 /** An output ending in "/" is a folder of task files; anything else is one document. */
 function validateOutput(projectDir: string, output: string, templatePath?: string): string[] {
-  if (output.endsWith("/")) return validateTaskFolder(projectDir, output, templatePath);
+  if (output.endsWith("/")) {
+    const maxTasks = loadPipelineConfig().defaults.max_tasks;
+
+    return validateTaskFolder(projectDir, output, templatePath, maxTasks);
+  }
 
   return validateArtifact(projectDir, output, templatePath);
 }

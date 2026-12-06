@@ -30,6 +30,9 @@ tests pass and the code fits the architecture.
 - Keep functions short and names clear. No dead code, no commented-out code.
 - In a setup task, create factory.yaml with the "install", "check" and "test" commands.
   "test" must run all tests once and exit (no watch mode).
+- Do not install, upgrade or switch system tools (nvm, brew, global packages): the
+  orchestrator runs factory.yaml with the machine's tools as they are. If the task cannot
+  pass with them, say so in your final reply.
 - Do not commit: the orchestrator commits your work.
 
 ## Done when

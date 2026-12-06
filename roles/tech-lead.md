@@ -28,7 +28,9 @@ developer agents can implement one by one, each in its own branch, with tests.
    - `type`: `setup`, `feature` or `chore`;
    - `depends_on`: ids of tasks that must be finished first (may be empty);
    - `stories`: the user stories (US-n) the task serves (may be empty for setup).
-5. Write acceptance criteria that an automated test can check.
+5. Write acceptance criteria that an automated test can check. They describe the product's
+   behaviour, never the machine it runs on: no criteria about exact Node, npm or tool
+   versions.
 
 ## Rules
 

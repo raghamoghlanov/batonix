@@ -41,7 +41,8 @@ There are **two repositories**:
 
 - **The factory repo** (this one). It holds the orchestrator code, the role descriptions
   (`roles/`), the document templates (`templates/`) and the settings
-  (`pipelines/default.yaml`).
+  (`pipelines/default.yaml`; `FACTORY_PIPELINE` points at another file, such as
+  `pipelines/smoke.yaml`).
 - **A product repo**. Created by `factory run` in `~/Home/github/factory-workspace/<name>`, one per idea.
   Agents write documents and code there, and the factory keeps its own state in the
   `.factory/` folder.
@@ -82,7 +83,7 @@ three things do not mix.
 |---|---|
 | `src/cli.ts` | Entry point of the `factory` command. Defines the commands (commander) and calls `runner.ts`. |
 | `src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
-| `src/config.ts` | Reads `pipelines/default.yaml`: workspace folder, limits, gates, per-role overrides. |
+| `src/config.ts` | Reads `pipelines/default.yaml` (or `$FACTORY_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, per-role overrides, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml. |
 | `src/orchestrator/graph/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
 | `src/orchestrator/graph/graph.ts` | The graph itself: nodes, transitions, SQLite. |
 | `src/orchestrator/nodes/stage-runner.ts` | Runs one stage through its agent: retries, validation, resume, pauses. The most important file. |
@@ -584,12 +585,13 @@ An agent gets its instructions from **four layers**:
 
 `prompts.ts` is layer 4:
 
-- `taskPrompt(title, brief, { feedback, problems })`: the full task. `StageBrief` says what
+- `taskPrompt(title, brief, { feedback, problems, pipelineBrief })`: the full task. `StageBrief` says what
   the run is about: `inputs`, `outputs`, an absolute `templatePath` and stage `notes`. The
   prompt is built from sections: `inputsSection` (files to read), `outputsSection` (what to
   produce; a folder output reads "the folder X: one file per item", and the template
   applies to every file written), `notesSection` (e.g. the task's branch and protected test
-  files), `feedbackSection` (a rejection comment or review findings) and `problemsSection`
+  files), `pipelineBriefSection` (the pipeline's `brief`, the same note for every stage; the
+  stage runner passes it from the config), `feedbackSection` (a rejection comment or review findings) and `problemsSection`
   (the problems from the last validation).
 - `revisionPrompt(feedback)`: to continue a finished session after feedback.
 - `interruptedPrompt()`: to continue a session after a failure: "check what is already done
@@ -627,9 +629,11 @@ stories: [US-003]
 …
 ```
 
-`validateTaskFolder(projectDir, "docs/tasks/", templatePath)` returns the problems:
+`validateTaskFolder(projectDir, "docs/tasks/", templatePath, maxTasks)` returns the problems:
 
 - the folder has no `T-NNN.md` files;
+- it has more than `maxTasks` files (`defaults.max_tasks` in the pipeline, passed by
+  `role-node.ts`; unset = no limit): "merge them into fewer, larger tasks";
 - a file has no frontmatter, invalid fields, or an `id` that does not match its file name
   (`parseTask`);
 - a `## …` section of `templates/task.md` is missing or empty;
@@ -1131,7 +1135,8 @@ end-to-end tests replace the agent CLI:
 - `FAKE_CLAUDE_SCENARIO` turns on misbehaviours, each happening once: `review-changes`
   (the first review asks for changes), `developer-incomplete` (the first feature is not
   implemented, so its test fails), `architect-rate-limit` (the Architect hits a limit),
-  `business-analyst-over-budget` (the BA reports the 5-hour window 95% used).
+  `business-analyst-over-budget` (the BA reports the 5-hour window 95% used),
+  `tech-lead-too-many-tasks` (the Tech Lead writes a third task; its retry removes it).
 - Every successful run reports the same usage (0.25 API-$, 3 turns, 100 output tokens) and
   limit windows (5h 10%, 7d 20%), so tests can count.
 
@@ -1145,8 +1150,11 @@ end-to-end tests replace the agent CLI:
 | `architect-rate-limit` | the graph pauses with `rate_limit` and finishes after `continue` |
 | usage ledger | every agent run is one line in `usage.jsonl`, in stage order, with the right totals |
 | `business-analyst-over-budget` | the next stage does not start: a `rate_limit` pause that names the budget |
+| pipeline brief | the `brief` of the pipeline is in the prompt of every new session |
+| `tech-lead-too-many-tasks` | more tasks than `max_tasks` send the Tech Lead back (same session, quality prompt) |
 
-The test pipeline sets `transient_retries: 0`, so a crashing fake fails the test at once
+The test pipeline sets `max_tasks: 2` and a `brief`, the guards a smoke run relies on, and
+`transient_retries: 0`, so a crashing fake fails the test at once
 instead of waiting through the backoff. The whole file runs in a few seconds.
 
 To run the flow by hand with the fake, `npm run fake` calls `tests/fake-agent/factory-fake.sh`.
@@ -1155,6 +1163,24 @@ It sets `FACTORY_CLAUDE_BIN`, a separate workspace (`$TMPDIR/factory-fake-ws` un
 idea file, it starts a new project `fake-HHMMSS` with fresh scenario markers; any other
 arguments are passed to `factory` with the same environment (`npm run fake -- approve
 fake-134501`). `FAKE_CLAUDE_SCENARIO` works here too.
+
+### Smoke run: real agents, cheap and small
+
+To see the real agents go through the whole pipeline without spending much,
+`npm run smoke` (`scripts/smoke.sh`) runs `examples/smoke-idea.md` (an HTTP service with one
+endpoint, `GET /greet?name=…`) with `FACTORY_PIPELINE=pipelines/smoke.yaml`:
+
+- every role on `haiku` (switch a single role to `sonnet` there if it cannot finish);
+- no gates, `max_attempts: 2`, `transient_retries: 1`, `review_rounds: 1`, short timeouts;
+- its own workspace, `~/Home/github/factory-smoke-ws`;
+- guards against agents growing the idea: the idea itself lists hard limits; `brief` repeats
+  "smallest thing, nothing more" in every stage's prompt (the Architect and Tech Lead never
+  read the idea); `max_tasks: 2` makes more tasks a validation failure.
+
+After the run the script prints `factory status` and `factory cost` and exits non-zero if
+the pipeline did not finish. Other arguments go to `factory` with the same settings
+(`npm run smoke -- resume smoke-134501`). It spends the subscription, so the tests never
+run it; `tests/roles.test.ts` only checks that `pipelines/smoke.yaml` is valid.
 
 ---
 

@@ -11,9 +11,17 @@
  * FAKE_CLAUDE_STATE: a folder where it logs every call (calls.jsonl) and keeps
  * counters. FAKE_CLAUDE_SCENARIO: comma-separated misbehaviours, each happening
  * once: review-changes, developer-incomplete, architect-rate-limit,
- * business-analyst-over-budget (reports the 5-hour window 95% used).
+ * business-analyst-over-budget (reports the 5-hour window 95% used),
+ * tech-lead-too-many-tasks (writes three tasks, one more than the e2e pipeline allows).
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 interface Call {
@@ -139,6 +147,14 @@ function writeFilledTemplate(output: string, template: string): void {
 function writeTasks(): void {
   write("docs/tasks/T-001.md", taskFile("T-001", "Set up the project", "setup", []));
   write("docs/tasks/T-002.md", taskFile("T-002", "Add the greeting", "feature", ["T-001"]));
+
+  if (happensOnce("tech-lead-too-many-tasks")) {
+    write("docs/tasks/T-003.md", taskFile("T-003", "Add a farewell", "feature", ["T-002"]));
+
+    return;
+  }
+
+  rmSync("docs/tasks/T-003.md", { force: true });
 }
 
 function taskFile(id: string, title: string, type: string, dependsOn: string[]): string {

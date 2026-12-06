@@ -24,6 +24,8 @@ const PipelineConfig = z.object({
       transient_retries: z.number().int().nonnegative().default(3),
       review_rounds: z.number().int().positive().default(3),
       command_timeout_minutes: z.number().positive().default(10),
+      /** The Tech Lead may write at most this many tasks; unset = no limit. */
+      max_tasks: z.number().int().positive().optional(),
     })
     .default({
       max_attempts: 3,
@@ -34,6 +36,8 @@ const PipelineConfig = z.object({
     }),
   roles: z.partialRecord(z.enum(ROLE_IDS), RoleOverride).default({}),
   gates: z.record(z.string(), z.boolean()).default({}),
+  /** A note added to the prompt of every stage, e.g. "keep it minimal" for a smoke run. */
+  brief: z.string().optional(),
   /** Limit window → the share used (0..1) after which no new stage starts until it resets. */
   budget: z
     .record(z.string(), z.number().min(0).max(1))
@@ -49,9 +53,14 @@ export function loadPipelineConfig(): PipelineConfig {
   if (cached) return cached;
 
   const file = process.env.FACTORY_PIPELINE ?? join(FACTORY_ROOT, "pipelines", "default.yaml");
-  cached = PipelineConfig.parse(parseYamlString(readFileSync(file, "utf8")) ?? {});
+  cached = parsePipelineConfig(readFileSync(file, "utf8"));
 
   return cached;
+}
+
+/** The text of a pipeline yaml → settings with defaults filled in; throws on invalid settings. */
+export function parsePipelineConfig(yamlText: string): PipelineConfig {
+  return PipelineConfig.parse(parseYamlString(yamlText) ?? {});
 }
 
 export function workspaceDir(override?: string): string {

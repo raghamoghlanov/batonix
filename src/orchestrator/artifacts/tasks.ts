@@ -87,19 +87,26 @@ export function nextReadyTask(tasks: Task[], done: Record<string, unknown>): Tas
 }
 
 /**
- * Deterministic check of the Tech Lead's output folder: at least one task,
- * valid frontmatter, every template section filled in, dependencies that exist
- * and form no cycle.
+ * Deterministic check of the Tech Lead's output folder: at least one task and
+ * no more than `maxTasks`, valid frontmatter, every template section filled in,
+ * dependencies that exist and form no cycle.
  */
 export function validateTaskFolder(
   projectDir: string,
   outputDir: string,
   templatePath?: string,
+  maxTasks?: number,
 ): string[] {
   const dir = join(projectDir, outputDir);
   const files = taskFiles(dir);
 
   if (files.length === 0) return [`no task files (T-001.md, T-002.md, …) in ${outputDir}`];
+
+  if (maxTasks && files.length > maxTasks) {
+    return [
+      `${files.length} task files, at most ${maxTasks} allowed: merge them into fewer, larger tasks and delete the rest`,
+    ];
+  }
 
   const template =
     templatePath && existsSync(templatePath) ? readFileSync(templatePath, "utf8") : "";
