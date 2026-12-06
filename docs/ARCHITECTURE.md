@@ -32,6 +32,7 @@ Contents:
 13. [How to add a new stage](#13-how-to-add-a-new-stage)
 14. [Testing without a subscription](#14-testing-without-a-subscription)
 15. [Usage, cost and the budget](#15-usage-cost-and-the-budget)
+16. [The monorepo: packages, Turborepo, the build](#16-the-monorepo-packages-turborepo-the-build)
 
 ---
 
@@ -39,8 +40,9 @@ Contents:
 
 There are **two repositories**:
 
-- **The Batonix repo** (this one). It holds the orchestrator code, the role descriptions
-  (`roles/`), the document templates (`templates/`) and the settings
+- **The Batonix repo** (this one), a pnpm + Turborepo monorepo. The orchestrator code lives
+  in `packages/`, the `batonix` command in `apps/cli/`. `packages/assets/` holds the role
+  descriptions (`roles/`), the document templates (`templates/`) and the settings
   (`pipelines/default.yaml`; `BATONIX_PIPELINE` points at another file, such as
   `pipelines/smoke.yaml`).
 - **A product repo**. Created by `batonix run` in `~/batonix-workspace/<name>`, one per idea.
@@ -53,86 +55,134 @@ Layers, top to bottom:
  You in a terminal
       │  batonix run / approve / reject / resume / status …
       ▼
- src/cli.ts ─────────────── parses the command, finds the project
+ apps/cli/src/cli.ts ──────────────── parses the command, finds the project
       │
       ▼
- src/runner.ts ──────────── runs the graph, answers stops (gate / pause)
+ apps/cli/src/runner.ts ───────────── runs the graph, answers stops (gate / pause)
       │
       ▼
- src/orchestrator/graph/ ─── the LangGraph graph: which nodes, where to go next
+ packages/orchestrator/src/graph/ ─── the LangGraph graph: which nodes, where to go next
       │
       ▼
- src/orchestrator/nodes/ ─── what each node does (stage runner, role and task stages, gates, pause)
+ packages/orchestrator/src/nodes/ ─── what each node does (stage runner, role and task stages, gates, pause)
       │
       ▼
- src/adapters/claude.ts ─── starts `claude -p …` as a child process
+ packages/adapters/src/claude.ts ──── starts `claude -p …` as a child process
       │
       ▼
  Claude Code (on a subscription) writes files in the product repo
 ```
 
 The main idea: **the graph sets the order of work**, **what an agent does** is described in
-`roles/<id>.md`, and **how to launch a particular CLI** is known only to its adapter. These
+`packages/assets/roles/<id>.md`, and **how to launch a particular CLI** is known only to
+its adapter. These
 three things do not mix.
 
 ---
 
 ## 2. File map
 
-| File | Responsible for |
-|---|---|
-| `src/cli.ts` | Entry point of the `batonix` command. Defines the commands (commander) and calls `runner.ts`. |
-| `src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
-| `src/config.ts` | `BATONIX_ROOT` (the package root, where `roles/`, `templates/`, `pipelines/` live) and `batonixVersion()` (from `package.json`). Reads `pipelines/default.yaml` (or `$BATONIX_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, per-role overrides, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml. |
-| `src/orchestrator/graph/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
-| `src/orchestrator/graph/graph.ts` | The graph itself: nodes, transitions, SQLite. |
-| `src/orchestrator/nodes/stage-runner.ts` | Runs one stage through its agent: retries, validation, resume, pauses. The most important file. |
-| `src/orchestrator/nodes/role-node.ts` | Document stages (BA … Tech Lead): the agent works in the product repo, the result is checked against a template. |
-| `src/orchestrator/nodes/task-role-nodes.ts` | Task stages (QA, Developer, Reviewer): the agent works in the task's worktree, the result is checked with the product's own commands and the review verdict. |
-| `src/orchestrator/nodes/pick-task-node.ts` | Start of a task-loop round: picks the next ready task and opens its worktree. |
-| `src/orchestrator/nodes/merge-task-node.ts` | End of a round: merges the task branch and removes the worktree. |
-| `src/orchestrator/nodes/gate-node.ts` | The gate node: waits for approve / reject. |
-| `src/orchestrator/nodes/pause-node.ts` | The pause node: waits for a human after a rate limit, expired login or block. |
-| `src/orchestrator/roles/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
-| `src/orchestrator/roles/roles.ts` | Loads `roles/<id>.md`: frontmatter + instruction text. |
-| `src/orchestrator/roles/prompts.ts` | Builds the task text for each agent run. |
-| `src/orchestrator/artifacts/validate.ts` | Checks that an agent's document matches its template. |
-| `src/orchestrator/artifacts/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
-| `src/orchestrator/artifacts/review.ts` | Reads the reviewer's report: the verdict in its frontmatter and the blocking findings. |
-| `src/orchestrator/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
-| `src/orchestrator/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `BatonixError`. |
-| `src/orchestrator/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻ Σ). |
-| `src/orchestrator/budget.ts` | The subscription budget: which limit window is used past its threshold. |
-| `src/orchestrator/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `batonix cost`. |
-| `src/adapters/types.ts` | The shared `AgentAdapter` interface every provider implements. |
-| `src/adapters/claude.ts` | The Claude Code implementation. |
-| `src/adapters/registry.ts` | Map of "provider id → adapter". |
-| `src/adapters/env.ts` | Strips API keys from the agent's environment; a command-running helper. |
-| `src/workspace/project.ts` | Creating and finding product repos. |
-| `src/workspace/git.ts` | git wrappers: commit, reset, HEAD, branches, changed files. |
-| `src/workspace/worktree.ts` | A git worktree and branch per task; merging the branch back. |
-| `src/workspace/product-commands.ts` | Reads the product's `batonix.yaml` (install / check / test commands) and runs them. |
-| `src/workspace/journal.ts` | Stage journal (`.batonix/journal.json`) for resuming in the middle of a stage. |
-| `src/workspace/usage.ts` | Usage ledger (`.batonix/usage.jsonl`): one line per agent run, and the totals. |
+### Packages
 
-Outside `src/`:
-
-| File | Responsible for |
-|---|---|
-| `tsconfig.json` | Type checking of `src/` and `tests/` (`noEmit`). |
-| `tsconfig.build.json` | The build for the npm package: compiles `src/*.ts` into `dist/*.js` and rewrites `./x.ts` imports to `./x.js`. Node refuses to run `.ts` files from `node_modules`, so an installed `batonix` must run JavaScript. |
-| `package.json` | `bin` points to `dist/cli.js`; `files` lists what goes into the package (`dist`, `roles`, `templates`, `pipelines`, `examples`); `prepack` runs the build. |
-| `.github/workflows/ci.yml` | CI on every push and pull request: lint, type check, tests, build, `npm pack --dry-run`. |
-
-`dist/` sits next to `src/`, so `BATONIX_ROOT` (one folder up from the running file) is the
-package root in both cases. In the repo `npm run batonix` and the scripts run `src/cli.ts`
-directly; only the installed package runs `dist/`.
-
-Who imports whom (arrow = "uses"):
+| Package | Folder | Responsible for | Uses |
+|---|---|---|---|
+| `batonix` | `apps/cli` | The published npm package: the `batonix` command, the graph driver, the examples, the fake and smoke scripts. | every package below |
+| `@batonix/orchestrator` | `packages/orchestrator` | The LangGraph graph, its nodes, roles and prompts, artifact checks, the budget, the usage report. | core, assets, adapters, workspace |
+| `@batonix/adapters` | `packages/adapters` | One `AgentAdapter` implementation per agent CLI, and the registry. | core |
+| `@batonix/workspace` | `packages/workspace` | Product repos, git, task worktrees, product commands, the journal, the usage ledger. | core, assets |
+| `@batonix/core` | `packages/core` | The shared kernel every layer uses: errors, role ids, the agent contract, settings, the child environment, terminal output. | assets |
+| `@batonix/assets` | `packages/assets` | `roles/`, `templates/`, `pipelines/` and the paths to them. | — |
+| `@batonix/fake-agent` | `packages/fake-agent` | A stand-in for the `claude` CLI, for the end-to-end tests and `pnpm fake`. | — (only `batonix` may use it) |
+| `@batonix/typescript-config` | `packages/typescript-config` | The shared `base.json` every `tsconfig.json` extends. | — |
 
 ```mermaid
 graph TD
-  cli[cli.ts] --> runner[runner.ts]
+  cli[batonix: apps/cli] --> orchestrator
+  cli --> workspace
+  cli --> adapters
+  cli --> core
+  cli -. tests .-> fake[fake-agent]
+  orchestrator --> adapters
+  orchestrator --> workspace
+  orchestrator --> core
+  orchestrator --> assets
+  adapters --> core
+  workspace --> core
+  workspace --> assets
+  core --> assets
+```
+
+A package imports another by name and subpath: `@batonix/core/errors`,
+`@batonix/workspace/project`. What a package lets others import is listed in its
+`package.json` → `exports` (one entry per module, no barrel files); everything else is
+private to it. Inside a package imports stay relative, with the `.ts` extension.
+`turbo boundaries` checks that no package uses one it should not (section 16).
+
+### Files
+
+| File | Responsible for |
+|---|---|
+| `apps/cli/src/cli.ts` | Entry point of the `batonix` command. Defines the commands (commander) and calls `runner.ts`. |
+| `apps/cli/src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
+| `apps/cli/src/version.ts` | `BATONIX_VERSION`, imported from `package.json` (inlined into the bundle at build time). |
+| `packages/core/src/config.ts` | Reads `pipelines/default.yaml` from `@batonix/assets` (or `$BATONIX_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, per-role overrides, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml. |
+| `packages/core/src/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `BatonixError`. |
+| `packages/core/src/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
+| `packages/core/src/agent.ts` | The shared `AgentAdapter` interface every provider implements, and its event and usage types. |
+| `packages/core/src/child-env.ts` | Strips API keys from the environment of every child process; a command-running helper. |
+| `packages/core/src/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻ Σ). |
+| `packages/assets/src/index.ts` | `ASSETS_ROOT` and the paths `ROLES_DIR`, `TEMPLATES_DIR`, `PIPELINES_DIR`, `DEFAULT_PIPELINE`. |
+| `packages/orchestrator/src/graph/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
+| `packages/orchestrator/src/graph/graph.ts` | The graph itself: nodes, transitions, SQLite. |
+| `packages/orchestrator/src/nodes/stage-runner.ts` | Runs one stage through its agent: retries, validation, resume, pauses. The most important file. |
+| `packages/orchestrator/src/nodes/role-node.ts` | Document stages (BA … Tech Lead): the agent works in the product repo, the result is checked against a template. |
+| `packages/orchestrator/src/nodes/task-role-nodes.ts` | Task stages (QA, Developer, Reviewer): the agent works in the task's worktree, the result is checked with the product's own commands and the review verdict. |
+| `packages/orchestrator/src/nodes/pick-task-node.ts` | Start of a task-loop round: picks the next ready task and opens its worktree. |
+| `packages/orchestrator/src/nodes/merge-task-node.ts` | End of a round: merges the task branch and removes the worktree. |
+| `packages/orchestrator/src/nodes/gate-node.ts` | The gate node: waits for approve / reject. |
+| `packages/orchestrator/src/nodes/pause-node.ts` | The pause node: waits for a human after a rate limit, expired login or block. |
+| `packages/orchestrator/src/roles/roles.ts` | Loads `roles/<id>.md`: frontmatter + instruction text. |
+| `packages/orchestrator/src/roles/prompts.ts` | Builds the task text for each agent run. |
+| `packages/orchestrator/src/artifacts/validate.ts` | Checks that an agent's document matches its template. |
+| `packages/orchestrator/src/artifacts/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
+| `packages/orchestrator/src/artifacts/review.ts` | Reads the reviewer's report: the verdict in its frontmatter and the blocking findings. |
+| `packages/orchestrator/src/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
+| `packages/orchestrator/src/budget.ts` | The subscription budget: which limit window is used past its threshold. |
+| `packages/orchestrator/src/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `batonix cost`. |
+| `packages/adapters/src/claude.ts` | The Claude Code implementation. |
+| `packages/adapters/src/registry.ts` | Map of "provider id → adapter". |
+| `packages/workspace/src/project.ts` | Creating and finding product repos. |
+| `packages/workspace/src/git.ts` | git wrappers: commit, reset, HEAD, branches, changed files. |
+| `packages/workspace/src/worktree.ts` | A git worktree and branch per task; merging the branch back. |
+| `packages/workspace/src/product-commands.ts` | Reads the product's `batonix.yaml` (install / check / test commands) and runs them. |
+| `packages/workspace/src/journal.ts` | Stage journal (`.batonix/journal.json`) for resuming in the middle of a stage. |
+| `packages/workspace/src/usage.ts` | Usage ledger (`.batonix/usage.jsonl`): one line per agent run, and the totals. |
+| `packages/fake-agent/src/fake-claude.ts` | The fake `claude` executable (section 14); `src/index.ts` exports its path as `FAKE_CLAUDE_BIN`. |
+
+Each package keeps its tests in its own `tests/` folder, next to `src/`.
+
+Outside the source folders:
+
+| File | Responsible for |
+|---|---|
+| `package.json` (root) | Private workspace root: `packageManager` (the pnpm version), `turbo` and `biome`, and scripts that only hand work to `turbo run` or to a package. |
+| `pnpm-workspace.yaml` | Which folders are packages (`apps/*`, `packages/*`); the `catalog` with one version of every shared dependency (packages write `"catalog:"`); `allowBuilds`, the dependencies allowed to run install scripts (`better-sqlite3`). |
+| `turbo.json` | The tasks (`typecheck`, `test`, `build`, the root Biome tasks), how they depend on each other and what they cache; the `boundaries` rules between packages. |
+| `packages/*/turbo.json`, `apps/cli/turbo.json` | The package's boundary tag. |
+| `packages/typescript-config/base.json` | Shared compiler options (`strict`, `erasableSyntaxOnly`, `noEmit`, …); every package's `tsconfig.json` extends it. |
+| `biome.json` | Lint and format rules for the whole repo. |
+| `apps/cli/package.json` | The published package: `bin` points to `dist/bin/cli.js`; `files` lists what goes into it (`dist`, `examples`); `prepack` runs the build and copies the repo's `README.md` and `LICENSE` in, `postpack` removes them. |
+| `apps/cli/tsdown.config.ts` | The build: `src/cli.ts` and every `@batonix/*` package inlined into `dist/bin/cli.js`; `roles/`, `templates/`, `pipelines/` copied into `dist/`. |
+| `.github/workflows/ci.yml` | CI on every push and pull request: boundaries, lint, type check, tests, build, `pnpm pack --dry-run`. |
+
+In the repo `pnpm batonix` and the scripts run `apps/cli/src/cli.ts` directly; only the
+installed package runs the bundle in `dist/` (section 16).
+
+Who imports whom (arrow = "uses"; labels are `package/file`):
+
+```mermaid
+graph TD
+  cli[cli/cli.ts] --> runner[cli/runner.ts]
   cli --> project[workspace/project.ts]
   cli --> journal[workspace/journal.ts]
   cli --> registry[adapters/registry.ts]
@@ -157,7 +207,7 @@ graph TD
   tasks --> validate
   tasks --> frontmatter[orchestrator/artifacts/frontmatter.ts]
   roles --> frontmatter
-  runnerts --> progress[orchestrator/progress.ts]
+  runnerts --> progress[core/progress.ts]
   runnerts --> registry
   runnerts --> journal
   runnerts --> git[workspace/git.ts]
@@ -170,8 +220,12 @@ graph TD
   gatenode --> git
   pausenode --> journal
   registry --> claude[adapters/claude.ts]
-  claude --> env[adapters/env.ts]
-  roles --> config[config.ts]
+  claude --> env[core/child-env.ts]
+  commands --> env
+  roles --> config[core/config.ts]
+  roles --> assets[assets/index.ts]
+  project --> assets
+  config --> assets
 ```
 
 ---
@@ -378,15 +432,18 @@ Opens this project's SQLite database, compiles the graph and returns a `config` 
 
 ## 5. The orchestrator/ files one by one
 
-`src/orchestrator/` is split into folders by what the files are about:
+`packages/orchestrator/src/` is split into folders by what the files are about:
 
 | Folder | Files | About |
 |---|---|---|
 | `graph/` | `graph.ts`, `state.ts` | the LangGraph graph and the state it carries |
 | `nodes/` | `stage-runner.ts`, `role-node.ts`, `task-role-nodes.ts`, `pick-task-node.ts`, `merge-task-node.ts`, `gate-node.ts`, `pause-node.ts` | what each kind of node does |
-| `roles/` | `role-ids.ts`, `roles.ts`, `prompts.ts` | who the agents are and what they are told |
+| `roles/` | `roles.ts`, `prompts.ts` | who the agents are and what they are told |
 | `artifacts/` | `validate.ts`, `tasks.ts`, `review.ts`, `frontmatter.ts` | checking the documents, task files and review reports agents write |
-| (root) | `errors.ts`, `progress.ts` | error classes and terminal output, used everywhere |
+| (root) | `budget.ts`, `usage-report.ts` | the subscription budget and how usage is shown |
+
+`role-ids.ts`, `errors.ts` and `progress.ts` are used by every layer, so they live in
+`@batonix/core`; they are described here, next to the code that uses them most.
 
 ### graph/state.ts
 
@@ -579,11 +636,12 @@ template: prd.md
 - The text after the frontmatter becomes `instructions`, which the agent receives as an
   addition to its system prompt (`--append-system-prompt`).
 
-### roles/role-ids.ts
+### role-ids.ts (`@batonix/core`)
 
 `ROLE_IDS` is the list of all roles (`business-analyst`, `designer`, `data-analyst`,
 `architect`, `tech-lead`); `RoleId` is the type "one of them". The test
-`tests/roles.test.ts` checks that the list matches the files in `roles/`.
+`packages/orchestrator/tests/roles.test.ts` checks that the list matches the files in
+`packages/assets/roles/`.
 
 ### roles/prompts.ts
 
@@ -671,7 +729,7 @@ blocking findings.
 `splitFrontmatter(raw)` returns `{ frontmatter, body }` for a file that starts with a `---`
 block, or `undefined` when there is none.
 
-### errors.ts
+### errors.ts (`@batonix/core`)
 
 The error classes the orchestrator reacts to. Each adapter maps its CLI's errors onto these
 classes, so the graph treats every provider the same way:
@@ -692,7 +750,7 @@ validation is handled directly in the node's loop, and exhausted attempts become
 `formatResetTime()` turns the limit's unix reset time into `HH:MM`, with the date in front
 when the reset is more than a day away (the weekly window).
 
-### progress.ts
+### progress.ts (`@batonix/core`)
 
 Terminal output only. What an agent run looks like:
 
@@ -781,9 +839,10 @@ Terminal questions go through `withTerminal` (opens and always closes readline) 
 ## 7. cli.ts: commands
 
 `cli.ts` is the entry point of the `batonix` command
-(`package.json` → `"bin": { "batonix": "dist/cli.js" }`, the built copy of `src/cli.ts`;
-`--version` prints `batonixVersion()`). The top of the file is a table of
-commands (`commander`); each command points to a named handler function defined further down
+(`apps/cli/package.json` → `"bin": { "batonix": "dist/bin/cli.js" }`, the bundle of
+`apps/cli/src/cli.ts`; `--version` prints `BATONIX_VERSION` from `version.ts`). The top of
+the file is a table of commands (`commander`); each command points to a named handler
+function defined further down
 (`runIdea`, `resumeProject`, `decideGate`, `abortPipeline`, `showStatus`, `showLogs`,
 `showCost`, `listAllProjects`, `checkSetup`).
 
@@ -826,7 +885,11 @@ workspace and in the current folder; if the workspace has a single project, it t
 
 ## 8. Adapters: how an agent is launched
 
-### types.ts: the shared interface
+### agent.ts (`@batonix/core`): the shared interface
+
+The contract lives in `@batonix/core`, not next to the adapters, so `workspace` and
+`orchestrator` can use its types without depending on any adapter. The implementations are
+in `packages/adapters/src/<id>.ts`.
 
 ```ts
 interface AgentAdapter {
@@ -888,9 +951,10 @@ parsing anything from the output: the id is already in the journal.
 `{ claude: new ClaudeAdapter() }`. `getAdapter("codex")` currently throws `Fatal`
 "provider is not connected yet".
 
-### env.ts
+### child-env.ts (`@batonix/core`)
 
-`childEnv()` removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and similar. If such a key were in
+Used by the adapters and by `workspace/product-commands.ts`: every child process Batonix
+starts gets this environment. `childEnv()` removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and similar. If such a key were in
 the environment, the CLI would switch from the subscription to pay-per-use API billing; we
 never allow that.
 
@@ -1099,12 +1163,14 @@ Batonix repo:
 ```
 AGENTS.md                  coding rules for agents working on Batonix itself
 CLAUDE.md, GEMINI.md       symlinks to AGENTS.md
-roles/<id>.md              one role each: frontmatter + instructions (layer 2)
-templates/AGENTS.md        copied into every product repo
-templates/*.md             prd, ux-spec, data-model, architecture, task, review
-pipelines/default.yaml     workspace, limits, gates, budget, per-role overrides
-src/                       code (sections above)
-tests/                     vitest
+apps/cli/                  the batonix command and npm package (src/, tests/, examples/, scripts/)
+packages/<name>/           one internal package each: src/, tests/, package.json (section 2)
+packages/assets/
+  roles/<id>.md            one role each: frontmatter + instructions (layer 2)
+  templates/AGENTS.md      copied into every product repo
+  templates/*.md           prd, ux-spec, data-model, architecture, task, review
+  pipelines/default.yaml   workspace, limits, gates, budget, per-role overrides
+package.json, pnpm-workspace.yaml, turbo.json, biome.json   the workspace (section 16)
 ```
 
 ---
@@ -1113,17 +1179,17 @@ tests/                     vitest
 
 Using a Security stage after the task loop as an example:
 
-1. `roles/security.md`: frontmatter (`inputs: [docs/04-architecture.md]`,
+1. `packages/assets/roles/security.md`: frontmatter (`inputs: [docs/04-architecture.md]`,
    `outputs: [docs/reports/security-report.md]`, `template: security-report.md`, model,
    tools) + instructions.
-2. `templates/security-report.md`: the `## …` headings the validator will require.
-3. `src/orchestrator/roles/role-ids.ts`: add `"security"` to `ROLE_IDS`.
-4. `src/orchestrator/graph/graph.ts`:
+2. `packages/assets/templates/security-report.md`: the `## …` headings the validator will require.
+3. `packages/core/src/role-ids.ts`: add `"security"` to `ROLE_IDS`.
+4. `packages/orchestrator/src/graph/graph.ts`:
    - add `"security"` (and a gate, if any) to `NODE_NAMES`;
    - `.addNode("security", makeRoleNode("security", END))`;
    - `addConditionalEdges("security", route, DESTINATIONS)`.
 5. `pick-task-node.ts`: `finishTaskLoop` returns `next: "security"` instead of `END`.
-6. A new gate also needs a line in `pipelines/default.yaml` → `gates:`.
+6. A new gate also needs a line in `packages/assets/pipelines/default.yaml` → `gates:`.
 
 A document stage needs no new code beyond the graph: `makeRoleNode` builds it from the role
 file. A stage with its own checks (like the task stages) builds a `Stage` with its own
@@ -1138,8 +1204,9 @@ A real `batonix run` spends many agent runs. To test the orchestrator itself, th
 end-to-end tests replace the agent CLI:
 
 - `BATONIX_CLAUDE_BIN` tells `ClaudeAdapter` which binary to start. The tests point it at
-  `tests/fake-agent/fake-claude.ts`, an executable script that accepts the same arguments
-  as `claude -p`.
+  `packages/fake-agent/src/fake-claude.ts` (exported as `FAKE_CLAUDE_BIN` by
+  `@batonix/fake-agent`), an executable script that accepts the same arguments as
+  `claude -p`.
 - The fake finds the role from the `# Role: …` line of `--append-system-prompt`, writes a
   canned result into its working directory (filled templates, two tasks: a setup task and a
   feature, a shell-script "test", the implementation, a review), and prints stream-json
@@ -1154,7 +1221,7 @@ end-to-end tests replace the agent CLI:
 - Every successful run reports the same usage (0.25 API-$, 3 turns, 100 output tokens) and
   limit windows (5h 10%, 7d 20%), so tests can count.
 
-`tests/pipeline.test.ts` runs the real graph, runner, SQLite, git and worktrees with it:
+`apps/cli/tests/pipeline.test.ts` runs the real graph, runner, SQLite, git and worktrees with it:
 
 | Scenario | What it proves |
 |---|---|
@@ -1171,18 +1238,20 @@ The test pipeline sets `max_tasks: 2` and a `brief`, the guards a smoke run reli
 `transient_retries: 0`, so a crashing fake fails the test at once
 instead of waiting through the backoff. The whole file runs in a few seconds.
 
-To run the flow by hand with the fake, `npm run fake` calls `tests/fake-agent/batonix-fake.sh`.
+To run the flow by hand with the fake, `pnpm fake` calls `apps/cli/scripts/fake.sh`.
 It sets `BATONIX_CLAUDE_BIN`, a separate workspace (`$TMPDIR/batonix-fake-ws` unless
 `BATONIX_WORKSPACE` is set) and `FAKE_CLAUDE_STATE` inside it. Without arguments, or with an
 idea file, it starts a new project `fake-HHMMSS` with fresh scenario markers; any other
-arguments are passed to `batonix` with the same environment (`npm run fake -- approve
-fake-134501`). `FAKE_CLAUDE_SCENARIO` works here too.
+arguments are passed to `batonix` with the same environment (`pnpm fake approve
+fake-134501`). Relative paths in the arguments are read from the folder `pnpm` was called
+in. `FAKE_CLAUDE_SCENARIO` works here too.
 
 ### Smoke run: real agents, cheap and small
 
 To see the real agents go through the whole pipeline without spending much,
-`npm run smoke` (`scripts/smoke.sh`) runs `examples/smoke-idea.md` (an HTTP service with one
-endpoint, `GET /greet?name=…`) with `BATONIX_PIPELINE=pipelines/smoke.yaml`:
+`pnpm smoke` (`apps/cli/scripts/smoke.sh`) runs `apps/cli/examples/smoke-idea.md` (an HTTP
+service with one endpoint, `GET /greet?name=…`) with `BATONIX_PIPELINE` set to
+`packages/assets/pipelines/smoke.yaml`:
 
 - every role on `haiku` (switch a single role to `sonnet` there if it cannot finish);
 - no gates, `max_attempts: 2`, `transient_retries: 1`, `review_rounds: 1`, short timeouts;
@@ -1193,8 +1262,8 @@ endpoint, `GET /greet?name=…`) with `BATONIX_PIPELINE=pipelines/smoke.yaml`:
 
 After the run the script prints `batonix status` and `batonix cost` and exits non-zero if
 the pipeline did not finish. Other arguments go to `batonix` with the same settings
-(`npm run smoke -- resume smoke-134501`). It spends the subscription, so the tests never
-run it; `tests/roles.test.ts` only checks that `pipelines/smoke.yaml` is valid.
+(`pnpm smoke resume smoke-134501`). It spends the subscription, so the tests never
+run it; `packages/orchestrator/tests/roles.test.ts` only checks that `smoke.yaml` is valid.
 
 ---
 
@@ -1248,3 +1317,68 @@ only knows what this project's agents last saw. `1` turns a threshold off.
 Langfuse (a trace per run, a span per stage or task, a generation per agent run with its
 tokens and `$`) can be built on top of it.
 
+---
+
+## 16. The monorepo: packages, Turborepo, the build
+
+**pnpm workspaces.** `pnpm install` at the root installs every package and writes one
+`pnpm-lock.yaml`. A package that uses another writes `"@batonix/core": "workspace:*"`, and
+pnpm links the folder in place of a download. Every package declares the dependencies it
+imports itself (pnpm's strict `node_modules` fails on a missing one); their versions come
+from the `catalog` in `pnpm-workspace.yaml` (`"zod": "catalog:"`), so the whole repo uses one
+version of each.
+
+**Just-in-time packages.** The internal packages have no build: `exports` in their
+`package.json` points at `.ts` files, and Node 24 strips the types when it runs them.
+pnpm's links resolve to `packages/*/src`, outside `node_modules`, where Node allows type
+stripping. TypeScript type-checks a package together with the sources of the packages it
+imports.
+
+**Turborepo tasks** (`turbo.json`). The root scripts only start them:
+
+| Task | Runs | Depends on | Cached |
+|---|---|---|---|
+| `typecheck` | `tsc --noEmit` in each package | `^transit` | yes |
+| `test` | `vitest run` in each package | `^transit` | yes |
+| `build` | `tsdown` in `apps/cli` only | `^build` | `dist/**` |
+| `//#biome:check` | `biome ci .` at the root | — | yes |
+| `//#biome:fix` | `biome check --write .` at the root | — | no |
+
+`transit` is a task no package defines: depending on `^transit` makes `typecheck` and `test`
+run in parallel in every package, yet still miss the cache when the sources of a package
+they import change. Biome is fast and checks the whole repo at once, so it runs as a root
+task (`//#…`) instead of once per package. The tasks run in strict env mode: only the
+variables in `globalPassThroughEnv` (git's author and committer, for the tests' commits)
+reach them, so a `BATONIX_*` variable from the developer's shell cannot change a test.
+
+**Boundaries.** Each package has a tag in its own `turbo.json`; `boundaries` in the root
+`turbo.json` says which tags a package may depend on, including transitively: `core` only on
+`assets`, `adapters` only on `core` (and so `assets`), `workspace` on `core` and `assets`,
+`orchestrator` on all four, and only the `app` (`batonix`) may use `fake-agent`. `turbo
+boundaries` also fails on an import of a package the importer does not declare and on a
+relative import that leaves its package. CI runs it.
+
+**The published package.** Only `apps/cli` (`batonix`) is published. Its `build` bundles
+`src/cli.ts` with every `@batonix/*` package into one `dist/bin/cli.js` (tsdown,
+`deps.alwaysBundle`); the npm dependencies (`@langchain/*`, `commander`, `yaml`, `zod`) stay
+imports and are listed in its `dependencies`. The internal packages are `devDependencies`,
+so the published `package.json` needs nothing that is not on npm. tsdown's `copy` puts
+`roles/`, `templates/` and `pipelines/` from `@batonix/assets` into `dist/`, so all build
+output is in one folder that git ignores. The version is imported from `package.json`, and
+the bundler inlines it.
+
+npm takes `README.md` and `LICENSE` only from the package root, so `prepack` copies the
+repo's two files into `apps/cli/` and `postpack` removes them: they exist there only while
+`pnpm pack` or `pnpm publish` runs. The tarball holds `dist/` (`bin/cli.js`, `roles/`,
+`templates/`, `pipelines/`), `examples/`, `README.md`, `LICENSE` and `package.json`.
+
+`ASSETS_ROOT` is one folder up from the file that defines it. From the sources that is
+`packages/assets` (the code is in `src/index.ts`); in the bundle the code runs from
+`dist/bin/cli.js`, so it is `dist/`, where the build copied the same three folders. One
+rule, no check at run time.
+
+**CI** (`.github/workflows/ci.yml`): pnpm from `packageManager`, `pnpm install
+--frozen-lockfile`, `turbo boundaries`, `turbo run //#biome:check typecheck test build`, then
+`pnpm --filter batonix pack --dry-run`. `.turbo/cache` is kept between runs with
+`actions/cache`, so a push that changes one package checks only that package and the ones
+that use it.

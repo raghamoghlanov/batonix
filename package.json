@@ -1,69 +1,28 @@
 {
-  "name": "batonix",
-  "version": "0.1.0",
-  "description": "Batonix: an AI software factory. Idea → PRD → architecture → tested code, orchestrated with LangGraph over subscription-based agent CLIs",
+  "name": "batonix-monorepo",
+  "private": true,
   "license": "MIT",
-  "keywords": [
-    "ai",
-    "agents",
-    "claude-code",
-    "langgraph",
-    "orchestration",
-    "pipeline",
-    "cli",
-    "codegen"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/raghamoghlanov/batonix.git"
-  },
-  "homepage": "https://github.com/raghamoghlanov/batonix#readme",
-  "bugs": {
-    "url": "https://github.com/raghamoghlanov/batonix/issues"
-  },
   "type": "module",
-  "bin": {
-    "batonix": "dist/cli.js"
-  },
-  "files": [
-    "dist",
-    "roles",
-    "templates",
-    "pipelines",
-    "examples"
-  ],
+  "packageManager": "pnpm@12.26.0",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "batonix": "node src/cli.ts",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "prepack": "npm run build",
-    "fake": "sh tests/fake-agent/batonix-fake.sh",
-    "smoke": "sh scripts/smoke.sh",
-    "lint": "biome check .",
+    "batonix": "node apps/cli/src/cli.ts",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "turbo run //#biome:check",
+    "check": "biome check --write . && turbo run typecheck",
     "format": "biome format --write .",
-    "typecheck": "tsc --noEmit",
-    "check": "biome check --write . && tsc --noEmit",
-    "test": "vitest run"
-  },
-  "dependencies": {
-    "@langchain/core": "^1.5.2",
-    "@langchain/langgraph": "^1.7.7",
-    "@langchain/langgraph-checkpoint": "^1.2.3",
-    "@langchain/langgraph-checkpoint-sqlite": "^1.1.1",
-    "commander": "^15.1.0",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.7"
+    "biome:check": "biome ci .",
+    "biome:fix": "biome check --write .",
+    "boundaries": "turbo boundaries",
+    "fake": "pnpm --filter batonix fake",
+    "smoke": "pnpm --filter batonix smoke"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
-    "@types/node": "^26.6.11",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
-  },
-  "allowScripts": {
-    "better-sqlite3": true,
-    "fsevents": false
+    "@biomejs/biome": "catalog:",
+    "turbo": "catalog:"
   }
 }

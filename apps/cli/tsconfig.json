@@ -1,0 +1,7 @@
+{
+  "extends": "@batonix/typescript-config/base.json",
+  "compilerOptions": {
+    "resolveJsonModule": true
+  },
+  "include": ["src", "tests", "tsdown.config.ts"]
+}

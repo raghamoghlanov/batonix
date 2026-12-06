@@ -1,0 +1,35 @@
+{
+  "name": "@batonix/orchestrator",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The LangGraph state machine: graph, nodes, roles, artifacts, budget, usage report",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./graph": "./src/graph/graph.ts",
+    "./state": "./src/graph/state.ts",
+    "./usage-report": "./src/usage-report.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@batonix/adapters": "workspace:*",
+    "@batonix/assets": "workspace:*",
+    "@batonix/core": "workspace:*",
+    "@batonix/workspace": "workspace:*",
+    "@langchain/core": "catalog:",
+    "@langchain/langgraph": "catalog:",
+    "@langchain/langgraph-checkpoint": "catalog:",
+    "@langchain/langgraph-checkpoint-sqlite": "catalog:",
+    "yaml": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@batonix/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

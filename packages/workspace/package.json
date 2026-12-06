@@ -1,0 +1,32 @@
+{
+  "name": "@batonix/workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Product repo, git helpers, task worktrees, product commands, journal, usage ledger",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./git": "./src/git.ts",
+    "./journal": "./src/journal.ts",
+    "./product-commands": "./src/product-commands.ts",
+    "./project": "./src/project.ts",
+    "./usage": "./src/usage.ts",
+    "./worktree": "./src/worktree.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@batonix/assets": "workspace:*",
+    "@batonix/core": "workspace:*",
+    "yaml": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@batonix/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

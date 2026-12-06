@@ -15,13 +15,23 @@ jobs:
       GIT_COMMITTER_EMAIL: ci@example.com
     steps:
       - uses: actions/checkout@v4
+
+      # Version from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npm pack --dry-run
+          cache: pnpm
+
+      # Turborepo's local cache, kept between runs: unchanged packages are not checked again.
+      - uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo boundaries
+      - run: pnpm turbo run //#biome:check typecheck test build
+      - run: pnpm --filter batonix pack --dry-run

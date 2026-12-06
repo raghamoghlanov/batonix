@@ -1,0 +1,19 @@
+{
+  "name": "@batonix/assets",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Role instructions, artifact templates and pipeline settings, with their paths",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@batonix/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

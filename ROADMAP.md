@@ -23,7 +23,7 @@ feedback and real runs will move items up or down.
 - Usage and cost: a ledger of tokens, API-equivalent dollars and limit usage per agent run,
   `batonix cost`, and a budget stop before a subscription window runs out.
 - Testing without a subscription: end-to-end tests of the whole graph with a fake agent,
-  `npm run fake`, and a cheap real-agent `npm run smoke`.
+  `pnpm fake`, and a cheap real-agent `pnpm smoke`.
 
 ## 🚧 0.2: Verification and security (next)
 
