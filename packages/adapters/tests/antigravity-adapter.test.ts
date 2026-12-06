@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentTask } from "@batonix/core/agent";
 import { loadPipelineConfig } from "@batonix/core/config";
 import { describe, expect, it } from "vitest";
@@ -364,5 +367,57 @@ describe("parseModels", () => {
 
   it("skips lines that are not a model", () => {
     expect(parseModels("Fetching available models...\n\n")).toEqual([]);
+  });
+});
+
+describe("AntigravityAdapter.listModels", () => {
+  const QUOTA = JSON.stringify({
+    command: {
+      data: { groups: [{ buckets: [{ id: "gemini-5h", window: "5h", remaining_fraction: 1 }] }] },
+    },
+  });
+
+  /** A stand-in `agy`: `models` always answers; `usage` only when signed in. */
+  const fakeAgy = (signedIn: boolean) => {
+    const bin = join(mkdtempSync(join(tmpdir(), "fake-agy-")), "agy");
+    const usage = signedIn
+      ? `echo '${QUOTA}'`
+      : 'echo "Please sign in to view account usage." >&2; exit 1';
+
+    writeFileSync(
+      bin,
+      [
+        "#!/bin/sh",
+        `if [ "$1" = usage ]; then ${usage}; exit 0; fi`,
+        `printf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'`,
+      ].join("\n"),
+    );
+    chmodSync(bin, 0o755);
+
+    return bin;
+  };
+
+  it("lists the models when agy is signed in", async () => {
+    await expect(new AntigravityAdapter(fakeAgy(true)).listModels()).resolves.toEqual([
+      "gemini-4-neon-high",
+    ]);
+  });
+
+  it("says agy is not signed in, with the login hint, instead of listing", async () => {
+    const adapter = new AntigravityAdapter(fakeAgy(false));
+
+    await expect(adapter.listModels()).rejects.toMatchObject({
+      kind: "AuthExpired",
+      message: "agy is not signed in",
+      hint: adapter.loginHint,
+    });
+  });
+
+  it("says agy is missing when there is no binary", async () => {
+    const adapter = new AntigravityAdapter("/nonexistent/agy");
+
+    await expect(adapter.listModels()).rejects.toMatchObject({
+      message: "agy CLI not found (/nonexistent/agy)",
+    });
   });
 });

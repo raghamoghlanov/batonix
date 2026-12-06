@@ -90,6 +90,42 @@ describe("checkRoleAgents", () => {
   });
 });
 
+describe("checkRoleAgents failures", () => {
+  it("adds the login hint to a sign-in failure", async () => {
+    const original = models.antigravity;
+
+    models.antigravity = async () => {
+      throw new BatonixError("AuthExpired", "agy is not signed in", { hint: "run `agy`" });
+    };
+
+    const checks = await checkRoleAgents(
+      pipeline("  reviewer: { agent: antigravity/gemini-4-neon-high }"),
+    );
+
+    models.antigravity = original;
+
+    expect(checks.find((check) => check.role === "reviewer")?.problem).toBe(
+      "agy is not signed in: run `agy`",
+    );
+  });
+
+  it("says when the CLI lists no models at all", async () => {
+    const original = models.antigravity;
+
+    models.antigravity = async () => [];
+
+    const checks = await checkRoleAgents(
+      pipeline("  reviewer: { agent: antigravity/gemini-4-neon-high }"),
+    );
+
+    models.antigravity = original;
+
+    expect(checks.find((check) => check.role === "reviewer")?.problem).toBe(
+      "antigravity lists no models",
+    );
+  });
+});
+
 describe("usedProviders", () => {
   it("lists each provider the roles run on once", () => {
     expect(

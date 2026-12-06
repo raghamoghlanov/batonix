@@ -668,8 +668,11 @@ Before the graph runs, every role's agent is checked, so a wrong pipeline fails 
 first second instead of when that role's stage comes up, maybe an hour into the run.
 `checkRoleAgents()` resolves each role and asks its adapter for `listModels()` once per
 provider. A provider that is not connected, a CLI that should list its models but cannot
-(a missing `agy`), or a model the list does not have becomes the role's `problem`; a CLI
-without a list (Claude, which takes aliases like `opus`) passes any model.
+(a missing or signed-out `agy`; the adapter's `loginHint` is added to the message), an
+empty model list, or a model the list does not have becomes the role's `problem`; a CLI
+without a list (Claude, which takes aliases like `opus`) passes any model. So with the
+default pipeline a signed-out `agy` stops `batonix run` at once, even though every other
+role runs on Claude; a pipeline that gives no role to `antigravity` never calls `agy`.
 `assertRoleAgents()` throws one `Fatal` naming every such role; `batonix run` calls it
 before it creates the product repo, and `drive()` before every graph run.
 `usedProviders()` lists the providers the roles run on.
@@ -946,8 +949,10 @@ interface AgentAdapter {
 
 The `agent` values of the pipeline yaml (`"<provider>/<model>"`) take their provider list
 from `PROVIDER_IDS`. `listModels()` returns `undefined` when the CLI cannot list its
-models (Claude) and throws when it should but cannot (a missing `agy`); the Antigravity
-adapter reads `agy models` once per process.
+models (Claude) and throws when it should but cannot. The Antigravity adapter first asks
+`signInProblem()` (the free `agy usage --json`: a missing binary, or no readable quota =
+not signed in, thrown as `AuthExpired` with the login hint), since a signed-out
+`agy models` may still answer, and only then reads `agy models`, once per process.
 
 `run()` receives an `AgentTask` (folder, task, role instructions, model, tools, timeout,
 session id, `resume`, extra readable folders) and yields a stream of **normalized events**:

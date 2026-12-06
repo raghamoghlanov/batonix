@@ -66,11 +66,19 @@ async function agentProblem(
     const models = await modelsOf(provider, modelLists);
 
     if (!models || models.includes(model)) return undefined;
+    if (models.length === 0) return `${provider} lists no models`;
 
     return `${provider} has no model "${model}"; it offers: ${models.join(", ")}`;
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return describeFailure(error);
   }
+}
+
+/** "agy is not signed in: run `agy` …": the hint says what to do about it. */
+function describeFailure(error: unknown): string {
+  if (error instanceof BatonixError && error.hint) return `${error.message}: ${error.hint}`;
+
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** One model listing per provider, however many roles use it. */

@@ -122,9 +122,22 @@ export class AntigravityAdapter implements AgentAdapter {
 
   /** `agy models`, read once per process; spends no quota. */
   listModels(): Promise<string[]> {
-    this.models ??= readModels(this.bin);
+    this.models ??= this.readModelsWhenSignedIn();
 
     return this.models;
+  }
+
+  /**
+   * Signed out, `agy models` may still answer, maybe with no models at all; the
+   * human would then be told about a wrong model instead of the login. So the
+   * login is checked first, with the same free `agy usage` the runs use.
+   */
+  private async readModelsWhenSignedIn(): Promise<string[]> {
+    const problem = await signInProblem(this.bin);
+
+    if (problem) throw new BatonixError("AuthExpired", problem, { hint: this.loginHint });
+
+    return readModels(this.bin);
   }
 
   async *run(task: AgentTask): AsyncGenerator<AgentEvent> {
@@ -450,15 +463,32 @@ export function parseModels(stdout: string): string[] {
  */
 export async function readQuota(bin: string): Promise<Record<string, LimitWindow> | undefined> {
   try {
-    const { stdout } = await execFileAsync(bin, ["usage", "--json"], {
-      env: childEnv(),
-      timeout: INFO_COMMAND_TIMEOUT_MS,
-    });
-
-    return parseQuota(JSON.parse(stdout));
+    return await readUsage(bin);
   } catch {
     return undefined;
   }
+}
+
+/** Why agy cannot run an agent: not installed or not signed in; undefined when it can. */
+export async function signInProblem(bin: string): Promise<string | undefined> {
+  try {
+    const quota = await readUsage(bin);
+
+    return quota ? undefined : "agy is not signed in";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return `agy CLI not found (${bin})`;
+
+    return "agy is not signed in";
+  }
+}
+
+async function readUsage(bin: string): Promise<Record<string, LimitWindow> | undefined> {
+  const { stdout } = await execFileAsync(bin, ["usage", "--json"], {
+    env: childEnv(),
+    timeout: INFO_COMMAND_TIMEOUT_MS,
+  });
+
+  return parseQuota(JSON.parse(stdout));
 }
 
 /**
