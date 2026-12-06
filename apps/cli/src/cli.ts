@@ -6,7 +6,11 @@ import { workspaceDir } from "@batonix/core/config";
 import { BatonixError } from "@batonix/core/errors";
 import { bold, dim, green, progress, red, yellow } from "@batonix/core/progress";
 import { isRoleId, ROLE_IDS, TASK_ROLE_IDS } from "@batonix/core/role-ids";
-import { usedProviders } from "@batonix/orchestrator/roles";
+import {
+  assertRoleAgents,
+  checkRoleAgents,
+  type RoleAgentCheck,
+} from "@batonix/orchestrator/agent-check";
 import type { CurrentTask, InterruptPayload, StageStatus } from "@batonix/orchestrator/state";
 import { costReport, projectSummary } from "@batonix/orchestrator/usage-report";
 import { Journal, type JournalEntry, stageLogFile } from "@batonix/workspace/journal";
@@ -35,7 +39,12 @@ cli
   .description("create a product repo from an idea and run the pipeline")
   .argument("<idea>", "markdown file with the idea")
   .option("-n, --name <name>", "project name (latin letters); defaults to the idea file name")
-  .option("-w, --workspace <dir>", `where to create the product repo (default ${workspaceDir()})`)
+  // Not workspaceDir() here: reading the pipeline yaml while the commands are being
+  // defined would crash on an invalid file before its error could be reported.
+  .option(
+    "-w, --workspace <dir>",
+    "where to create the product repo (default: $BATONIX_WORKSPACE, else `workspace` of the pipeline yaml)",
+  )
   .action(runIdea);
 
 cli
@@ -107,6 +116,9 @@ try {
 // --- run, resume, approve / reject, abort -------------------------------------
 
 async function runIdea(idea: string, opts: { name?: string; workspace?: string }) {
+  // Before the product repo exists, so a wrong pipeline leaves nothing behind.
+  await assertRoleAgents();
+
   const project = initProject(idea, opts);
 
   console.log(`${bold("▶")} ${project.slug}  ${dim(project.dir)}`);
@@ -347,11 +359,14 @@ function describeLogEvent(event: AgentEvent): string[] {
 
 /** Only the providers the roles use can fail the check; the others are shown for reference. */
 async function checkSetup() {
-  const used = usedProviders();
+  const agents = await checkRoleAgents();
+  const used = agents.map((agent) => agent.provider);
 
   for (const adapter of listAdapters()) {
     await checkAdapter(adapter, used.includes(adapter.id));
   }
+
+  showRoleAgents(agents);
 
   console.log(`\nworkspace: ${workspaceDir()}`);
 }
@@ -363,6 +378,21 @@ async function checkAdapter(adapter: AgentAdapter, used: boolean) {
     console.log(`  ${checkMark(check.ok, used)} ${check.name}  ${dim(check.detail)}`);
 
     if (!check.ok && used) process.exitCode = 1;
+  }
+}
+
+/** Which agent each role runs on, from the pipeline yaml. */
+function showRoleAgents(agents: RoleAgentCheck[]) {
+  console.log(bold("roles"));
+
+  for (const agent of agents) {
+    const who = `${agent.role.padEnd(18)} ${agent.provider}/${agent.model}`;
+
+    console.log(
+      `  ${checkMark(!agent.problem, true)} ${who}  ${dim(agent.problem ?? "")}`.trimEnd(),
+    );
+
+    if (agent.problem) process.exitCode = 1;
   }
 }
 

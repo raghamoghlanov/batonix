@@ -70,7 +70,7 @@ detailed walkthrough of the code is in [docs/ARCHITECTURE.md](https://github.com
   Reviewer uses it by default.
 - The **Antigravity CLI** (`agy`, formerly the Gemini CLI), signed in with your Google
   account (run `agy` once): the Reviewer runs on it with `gemini-4-neon-high`. To keep
-  every role on Claude, set `reviewer: { provider: claude, model: opus }` under `roles`
+  every role on Claude, set `reviewer: { agent: claude/opus }` under `roles`
   in your pipeline yaml (see Configuration)
 - macOS or Linux (Windows is untested)
 
@@ -173,9 +173,11 @@ The default settings are in [`pipelines/default.yaml`](https://github.com/ragham
   past this share (default 90% and 80%; the Antigravity CLI's windows are listed by model
   group)
 - `defaults`: attempts, timeouts, review rounds, and an optional cap on the number of tasks
-- `roles`: per-role overrides of provider and model, for example
-  `designer: { provider: antigravity, model: gemini-4-neon-high }` (`agy models` lists the
-  model ids)
+- `defaults.agent` and `roles.<id>.agent`: which agent runs each role, as
+  `<provider>/<model>`, for example `designer: { agent: antigravity/gemini-4-neon-high }`
+  (`agy models` lists the model ids). Only the pipeline names agents, never the role
+  files, and `batonix run` checks them all before it starts. Your own pipeline replaces
+  the default one rather than adding to it, so it needs `defaults.agent` too.
 
 To use your own settings, copy that file, edit it, and point Batonix to it:
 
@@ -244,7 +246,8 @@ pnpm smoke
 2. Write `packages/adapters/src/<id>.ts`, following `claude.ts` or `antigravity.ts`, and
    add the id to `PROVIDER_IDS` in `packages/core/src/agent.ts`.
 3. Register it in `packages/adapters/src/registry.ts`.
-4. Set `provider: <id>` on roles, in `packages/assets/roles/*.md` or in the pipeline yaml.
+4. Set `agent: <id>/<model>` on roles in the pipeline yaml (`defaults.agent` or
+   `roles.<role>.agent`); role files never name a provider.
 
 Rules for anyone (human or agent) changing the code are in [AGENTS.md](https://github.com/raghamoghlanov/batonix/blob/main/AGENTS.md).
 

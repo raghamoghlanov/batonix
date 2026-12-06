@@ -1,8 +1,6 @@
 ---
 id: qa
 title: QA Engineer
-provider: claude
-model: sonnet
 allowed_tools: [Read, Write, Edit, Glob, Grep, Bash]
 max_attempts: 3
 timeout_minutes: 30

@@ -109,6 +109,11 @@ export class ClaudeAdapter implements AgentAdapter {
     ];
   }
 
+  /** Claude Code has no command that lists its models, and it takes aliases like "opus". */
+  async listModels(): Promise<undefined> {
+    return undefined;
+  }
+
   async *run(task: AgentTask): AsyncGenerator<AgentEvent> {
     const child = spawnAgent(this.bin, this.buildArgs(task), task.cwd);
 

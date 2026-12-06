@@ -1,0 +1,99 @@
+import type { AgentAdapter, ProviderId } from "@batonix/core/agent";
+import { parsePipelineConfig } from "@batonix/core/config";
+import { BatonixError } from "@batonix/core/errors";
+import { describe, expect, it, vi } from "vitest";
+
+const listings: Record<string, number> = {};
+
+/** Claude lists no models; agy lists two, or fails when the test says so. */
+const models: Partial<Record<ProviderId, () => Promise<string[] | undefined>>> = {
+  claude: async () => undefined,
+  antigravity: async () => ["gemini-4-neon-high", "gemini-4-neon-low"],
+};
+
+vi.mock("@batonix/adapters/registry", () => ({
+  getAdapter: (id: ProviderId): Partial<AgentAdapter> => {
+    const list = models[id];
+
+    if (!list) throw new BatonixError("Fatal", `provider "${id}" is not connected yet`);
+
+    return {
+      id,
+      listModels: () => {
+        listings[id] = (listings[id] ?? 0) + 1;
+
+        return list();
+      },
+    };
+  },
+}));
+
+const { checkRoleAgents, usedProviders } = await import("../src/roles/agent-check.ts");
+
+const pipeline = (...roles: string[]) =>
+  parsePipelineConfig(["defaults: { agent: claude/sonnet }", "roles:", ...roles].join("\n"));
+
+describe("checkRoleAgents", () => {
+  it("passes a model the CLI offers, and any model of a CLI without a list", async () => {
+    const checks = await checkRoleAgents(
+      pipeline("  reviewer: { agent: antigravity/gemini-4-neon-high }"),
+    );
+
+    expect(checks.every((check) => !check.problem)).toBe(true);
+    expect(checks.find((check) => check.role === "reviewer")).toMatchObject({
+      provider: "antigravity",
+      model: "gemini-4-neon-high",
+    });
+  });
+
+  it("names a model the CLI does not offer, with the ones it does", async () => {
+    const checks = await checkRoleAgents(pipeline("  reviewer: { agent: antigravity/opus }"));
+
+    expect(checks.find((check) => check.role === "reviewer")?.problem).toBe(
+      'antigravity has no model "opus"; it offers: gemini-4-neon-high, gemini-4-neon-low',
+    );
+  });
+
+  it("asks each CLI for its models once", async () => {
+    const before = listings.antigravity ?? 0;
+
+    await checkRoleAgents(
+      pipeline(
+        "  qa: { agent: antigravity/gemini-4-neon-low }",
+        "  reviewer: { agent: antigravity/gemini-4-neon-high }",
+      ),
+    );
+
+    expect((listings.antigravity ?? 0) - before).toBe(1);
+  });
+
+  it("reports a provider that is not connected or a CLI that cannot list", async () => {
+    const original = models.antigravity;
+
+    models.antigravity = async () => {
+      throw new BatonixError("Fatal", "agy CLI not found (agy)");
+    };
+
+    const checks = await checkRoleAgents(
+      pipeline(
+        "  qa: { agent: codex/gpt-6 }",
+        "  reviewer: { agent: antigravity/gemini-4-neon-high }",
+      ),
+    );
+
+    models.antigravity = original;
+
+    expect(checks.find((check) => check.role === "qa")?.problem).toMatch(/not connected/);
+    expect(checks.find((check) => check.role === "reviewer")?.problem).toBe(
+      "agy CLI not found (agy)",
+    );
+  });
+});
+
+describe("usedProviders", () => {
+  it("lists each provider the roles run on once", () => {
+    expect(
+      usedProviders(pipeline("  reviewer: { agent: antigravity/gemini-4-neon-high }")),
+    ).toEqual(["claude", "antigravity"]);
+  });
+});

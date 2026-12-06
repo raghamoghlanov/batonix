@@ -125,7 +125,7 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `apps/cli/src/cli.ts` | Entry point of the `batonix` command. Defines the commands (commander) and calls `runner.ts`. |
 | `apps/cli/src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
 | `apps/cli/src/version.ts` | `BATONIX_VERSION`, imported from `package.json` (inlined into the bundle at build time). |
-| `packages/core/src/config.ts` | Reads `pipelines/default.yaml` from `@batonix/assets` (or `$BATONIX_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, per-role overrides, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml. |
+| `packages/core/src/config.ts` | Reads `pipelines/default.yaml` from `@batonix/assets` (or `$BATONIX_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, the agent of every role (`defaults.agent`, `roles.<id>.agent`) and its limits, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml (`Fatal` with every problem); `parseAgentRef` reads `"<provider>/<model>"`; `roleAgent` picks a role's agent. |
 | `packages/core/src/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `BatonixError`. |
 | `packages/core/src/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
 | `packages/core/src/agent.ts` | The provider ids (`PROVIDER_IDS`), the shared `AgentAdapter` interface every provider implements, and its event and usage types. |
@@ -141,7 +141,8 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/orchestrator/src/nodes/merge-task-node.ts` | End of a round: merges the task branch and removes the worktree. |
 | `packages/orchestrator/src/nodes/gate-node.ts` | The gate node: waits for approve / reject. |
 | `packages/orchestrator/src/nodes/pause-node.ts` | The pause node: waits for a human after a rate limit, expired login or block. |
-| `packages/orchestrator/src/roles/roles.ts` | Loads `roles/<id>.md`: frontmatter + instruction text; `usedProviders` for `batonix doctor`. |
+| `packages/orchestrator/src/roles/roles.ts` | Loads `roles/<id>.md` (frontmatter + instruction text) and adds the agent and limits from the pipeline. |
+| `packages/orchestrator/src/roles/agent-check.ts` | Checks every role's agent before the graph runs (`assertRoleAgents`); `checkRoleAgents` and `usedProviders` for `batonix doctor`. |
 | `packages/orchestrator/src/roles/prompts.ts` | Builds the task text for each agent run. |
 | `packages/orchestrator/src/artifacts/validate.ts` | Checks that an agent's document matches its template. |
 | `packages/orchestrator/src/artifacts/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
@@ -188,7 +189,10 @@ graph TD
   cli --> project[workspace/project.ts]
   cli --> journal[workspace/journal.ts]
   cli --> registry[adapters/registry.ts]
-  cli --> roles
+  cli --> agentcheck[orchestrator/roles/agent-check.ts]
+  runner --> agentcheck
+  agentcheck --> roles
+  agentcheck --> registry
   runner --> graphts[orchestrator/graph/graph.ts]
   graphts --> rolenode[orchestrator/nodes/role-node.ts]
   graphts --> tasknodes[orchestrator/nodes/task-role-nodes.ts]
@@ -626,7 +630,7 @@ skipped. That matters because LangGraph reruns a node that was interrupted.
 ```markdown
 ---
 id: business-analyst
-model: opus
+title: Business Analyst
 allowed_tools: [Read, Write, Edit, Glob, Grep]
 inputs: [docs/00-idea.md]
 outputs: [docs/01-prd.md]
@@ -636,20 +640,39 @@ template: prd.md
 …instructions for the agent…
 ```
 
-- The frontmatter (between the `---` lines) is checked with a zod schema; `id` must match
-  the file name.
-- Overrides from `pipelines/default.yaml` → `roles:` are applied on top (for example a
-  different model). The default pipeline moves the Reviewer to the Antigravity CLI on
-  `gemini-4-neon-high`, so it reviews code written by a Claude model with another
-  vendor's model; `roles/reviewer.md` itself still says `claude` / `opus`, which is what a
-  pipeline without that override gets.
+- The frontmatter (between the `---` lines) is checked with a strict zod schema; `id` must
+  match the file name, and a key it does not know (such as a leftover `provider:` or
+  `model:`) is an error.
+- **The file says what the role does; the pipeline says who runs it.** The role file has
+  no provider or model. `withPipelineSettings` takes the agent from the pipeline yaml
+  (`roleAgent`: `roles.<id>.agent`, else `defaults.agent`) and its `max_attempts` /
+  `timeout_minutes` from `roles.<id>`, then the role file, then `defaults`. So which agent
+  runs a role is written in exactly one place per pipeline and cannot drift between files.
+- An agent is one value, `"<provider>/<model>"` (`claude/opus`,
+  `antigravity/gemini-4-neon-high`): provider and model always come together, so no
+  pipeline can change one and inherit the other. `provider` is one of `PROVIDER_IDS`;
+  `model` is that provider's model id. The `roles.<id>` schema is strict too: an old
+  `provider:` or `model:` key there is an error.
+- The default pipeline runs the Reviewer on `antigravity/gemini-4-neon-high`, so it
+  reviews code written by a Claude model with another vendor's model.
 - The frontmatter is cut off with `splitFrontmatter` from `frontmatter.ts`.
 - The text after the frontmatter becomes `instructions`, which the agent receives as an
   addition to its system prompt (Claude: `--append-system-prompt`; the Antigravity CLI has
   no such flag, so they open the first prompt of its conversation).
-- `provider` is `claude` or `antigravity` (`PROVIDER_IDS`); `model` is that provider's
-  model id, so a role moved to another provider needs its `model` changed as well.
-  `usedProviders()` lists the providers the roles end up on, after the overrides.
+- `loadRole(id, config)` takes the pipeline as an argument (by default the loaded one),
+  so tests and `agent-check.ts` can resolve roles against any pipeline.
+
+### roles/agent-check.ts
+
+Before the graph runs, every role's agent is checked, so a wrong pipeline fails in the
+first second instead of when that role's stage comes up, maybe an hour into the run.
+`checkRoleAgents()` resolves each role and asks its adapter for `listModels()` once per
+provider. A provider that is not connected, a CLI that should list its models but cannot
+(a missing `agy`), or a model the list does not have becomes the role's `problem`; a CLI
+without a list (Claude, which takes aliases like `opus`) passes any model.
+`assertRoleAgents()` throws one `Fatal` naming every such role; `batonix run` calls it
+before it creates the product repo, and `drive()` before every graph run.
+`usedProviders()` lists the providers the roles run on.
 
 ### role-ids.ts (`@batonix/core`)
 
@@ -817,7 +840,7 @@ Opens the graph, calls `getState` and returns:
 
 ### drive(project, input)
 
-The main loop:
+First `assertRoleAgents()` (section 5, `roles/agent-check.ts`), then the main loop:
 
 ```ts
 let next = input;
@@ -872,7 +895,7 @@ function defined further down
 | `batonix logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.batonix/runs/<stage>.jsonl` (the agent CLI's raw output), has the adapter whose format it is replay it (`readLog`) and prints the sessions, tool calls, text and results. |
 | `batonix cost [project]` | Reads `.batonix/usage.jsonl` and prints `costReport()`: tables by stage, by task and by model (runs, turns, input, cache read / write, output, API $), the total and the last limit windows seen. |
 | `batonix list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
-| `batonix doctor` | Calls `doctor()` on every adapter: CLI installed, signed in (`agy`), no API key set. Only the providers some role uses (`usedProviders()`) can fail the check; the others are shown as "no role uses it". |
+| `batonix doctor` | Calls `doctor()` on every adapter: CLI installed, signed in (`agy`), no API key set. Only the providers some role uses can fail the check; the others are shown as "no role uses it". Then lists every role with its agent and `checkRoleAgents()`'s verdict. |
 
 `resume` handles four cases:
 
@@ -915,13 +938,16 @@ interface AgentAdapter {
   capabilities: { resume: boolean };   // can it continue a session
   loginHint: string;                    // what to tell the human when the login expired
   doctor(): Promise<DoctorCheck[]>;
+  listModels(): Promise<string[] | undefined>; // model ids, checked before a run
   run(task: AgentTask): AsyncIterable<AgentEvent>;
   readLog(lines: string[]): AgentEvent[]; // replays a raw log, for `batonix logs`
 }
 ```
 
-The zod schemas of the role frontmatter and of `roles:` in the pipeline yaml take their
-provider list from `PROVIDER_IDS`.
+The `agent` values of the pipeline yaml (`"<provider>/<model>"`) take their provider list
+from `PROVIDER_IDS`. `listModels()` returns `undefined` when the CLI cannot list its
+models (Claude) and throws when it should but cannot (a missing `agy`); the Antigravity
+adapter reads `agy models` once per process.
 
 `run()` receives an `AgentTask` (folder, task, role instructions, model, tools, timeout,
 session id, `resume`, extra readable folders) and yields a stream of **normalized events**:
@@ -1263,7 +1289,7 @@ packages/assets/
   roles/<id>.md            one role each: frontmatter + instructions (layer 2)
   templates/AGENTS.md      copied into every product repo
   templates/*.md           prd, ux-spec, data-model, architecture, task, review
-  pipelines/default.yaml   workspace, limits, gates, budget, per-role overrides
+  pipelines/default.yaml   workspace, limits, gates, budget, the agent of every role
 package.json, pnpm-workspace.yaml, turbo.json, biome.json   the workspace (section 16)
 ```
 
@@ -1340,9 +1366,11 @@ instead of waiting through the backoff. The whole file runs in a few seconds.
 To run the flow by hand with the fake, `pnpm fake` calls `apps/cli/scripts/fake.sh`.
 It sets `BATONIX_CLAUDE_BIN`, a separate workspace (`$TMPDIR/batonix-fake-ws` unless
 `BATONIX_WORKSPACE` is set), `FAKE_CLAUDE_STATE` inside it, and `BATONIX_PIPELINE` to
-`apps/cli/scripts/fake.yaml`: the default settings without the Reviewer override, so
-every role stays on the fake `claude` (there is no fake `agy`). The end-to-end tests write
-their own pipeline, which has no override either. Without arguments, or with an
+`apps/cli/scripts/fake.yaml`: the default settings with `defaults.agent: claude/sonnet`
+and no role agents, so every role runs on the fake `claude` (there is no fake `agy`). The
+end-to-end tests write their own pipeline the same way. `apps/cli/tests/pipelines.test.ts`
+checks every pipeline in the repo: each gives every role an agent, the default one runs
+the Reviewer on Gemini, smoke stays on cheap models, fake stays on Claude. Without arguments, or with an
 idea file, it starts a new project `fake-HHMMSS` with fresh scenario markers; any other
 arguments are passed to `batonix` with the same environment (`pnpm fake approve
 fake-134501`). Relative paths in the arguments are read from the folder `pnpm` was called
@@ -1355,9 +1383,9 @@ To see the real agents go through the whole pipeline without spending much,
 service with one endpoint, `GET /greet?name=…`) with `BATONIX_PIPELINE` set to
 `packages/assets/pipelines/smoke.yaml`:
 
-- every role on `haiku` (switch a single role to `sonnet` there if it cannot finish),
-  except the Reviewer, which runs on the Antigravity CLI with `gemini-4-neon-low`, as in
-  the default pipeline but cheaper;
+- `defaults.agent: claude/haiku` for every role (give one `{ agent: claude/sonnet }` there
+  if haiku cannot finish it), except the Reviewer on `antigravity/gemini-4-neon-low`, as
+  in the default pipeline but cheaper;
 - no gates, `max_attempts: 2`, `transient_retries: 1`, `review_rounds: 1`, short timeouts;
 - its own workspace, `~/batonix-smoke-ws`;
 - guards against agents growing the idea: the idea itself lists hard limits; `brief` repeats

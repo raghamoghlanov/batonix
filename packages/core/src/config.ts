@@ -4,35 +4,53 @@ import { resolve } from "node:path";
 import { DEFAULT_PIPELINE } from "@batonix/assets";
 import { parse as parseYamlString } from "yaml";
 import { z } from "zod";
-import { PROVIDER_IDS } from "./agent.ts";
-import { ROLE_IDS } from "./role-ids.ts";
+import { PROVIDER_IDS, type ProviderId } from "./agent.ts";
+import { BatonixError } from "./errors.ts";
+import { ROLE_IDS, type RoleId } from "./role-ids.ts";
 
-const RoleOverride = z.object({
-  provider: z.enum(PROVIDER_IDS).optional(),
-  model: z.string().optional(),
+/** Which agent CLI runs a role, and on which of its models. */
+export interface AgentRef {
+  provider: ProviderId;
+  model: string;
+}
+
+/**
+ * "antigravity/gemini-4-neon-high": provider and model in one value, so a
+ * pipeline can never change one and keep the other from somewhere else.
+ */
+const AgentRefText = z.string().transform((text, ctx): AgentRef => {
+  const agent = parseAgentRef(text);
+
+  if (agent) return agent;
+
+  ctx.addIssue({
+    code: "custom",
+    message: `"${text}" is not "<provider>/<model>"; providers: ${PROVIDER_IDS.join(", ")}`,
+  });
+
+  return z.NEVER;
+});
+
+/** Strict: a key the schema does not know (such as an old `model:`) is an error, not ignored. */
+const RoleOverride = z.strictObject({
+  agent: AgentRefText.optional(),
   max_attempts: z.number().int().positive().optional(),
   timeout_minutes: z.number().positive().optional(),
 });
 
 const PipelineConfig = z.object({
   workspace: z.string().default("~/batonix-workspace"),
-  defaults: z
-    .object({
-      max_attempts: z.number().int().positive().default(3),
-      timeout_minutes: z.number().positive().default(30),
-      transient_retries: z.number().int().nonnegative().default(3),
-      review_rounds: z.number().int().positive().default(3),
-      command_timeout_minutes: z.number().positive().default(10),
-      /** The Tech Lead may write at most this many tasks; unset = no limit. */
-      max_tasks: z.number().int().positive().optional(),
-    })
-    .default({
-      max_attempts: 3,
-      timeout_minutes: 30,
-      transient_retries: 3,
-      review_rounds: 3,
-      command_timeout_minutes: 10,
-    }),
+  defaults: z.strictObject({
+    /** The agent of every role that `roles` does not give its own. */
+    agent: AgentRefText,
+    max_attempts: z.number().int().positive().default(3),
+    timeout_minutes: z.number().positive().default(30),
+    transient_retries: z.number().int().nonnegative().default(3),
+    review_rounds: z.number().int().positive().default(3),
+    command_timeout_minutes: z.number().positive().default(10),
+    /** The Tech Lead may write at most this many tasks; unset = no limit. */
+    max_tasks: z.number().int().positive().optional(),
+  }),
   roles: z.partialRecord(z.enum(ROLE_IDS), RoleOverride).default({}),
   gates: z.record(z.string(), z.boolean()).default({}),
   /** A note added to the prompt of every stage, e.g. "keep it minimal" for a smoke run. */
@@ -52,14 +70,40 @@ export function loadPipelineConfig(): PipelineConfig {
   if (cached) return cached;
 
   const file = process.env.BATONIX_PIPELINE ?? DEFAULT_PIPELINE;
-  cached = parsePipelineConfig(readFileSync(file, "utf8"));
+  cached = parsePipelineConfig(readFileSync(file, "utf8"), file);
 
   return cached;
 }
 
-/** The text of a pipeline yaml → settings with defaults filled in; throws on invalid settings. */
-export function parsePipelineConfig(yamlText: string): PipelineConfig {
-  return PipelineConfig.parse(parseYamlString(yamlText) ?? {});
+/** The text of a pipeline yaml → settings with defaults filled in; throws Fatal on invalid settings. */
+export function parsePipelineConfig(yamlText: string, file = "pipeline yaml"): PipelineConfig {
+  const parsed = PipelineConfig.safeParse(parseYamlString(yamlText) ?? {});
+
+  if (!parsed.success) {
+    throw new BatonixError("Fatal", `invalid ${file}:\n${z.prettifyError(parsed.error)}`);
+  }
+
+  return parsed.data;
+}
+
+/** "claude/opus" → { provider: "claude", model: "opus" }; the model may contain "/" itself. */
+export function parseAgentRef(text: string): AgentRef | undefined {
+  const slash = text.indexOf("/");
+  const provider = text.slice(0, slash);
+  const model = text.slice(slash + 1).trim();
+
+  if (slash < 0 || !model || !isProviderId(provider)) return undefined;
+
+  return { provider, model };
+}
+
+function isProviderId(value: string): value is ProviderId {
+  return (PROVIDER_IDS as readonly string[]).includes(value);
+}
+
+/** The agent of a role: its own from `roles`, else the pipeline's default. */
+export function roleAgent(config: PipelineConfig, role: RoleId): AgentRef {
+  return config.roles[role]?.agent ?? config.defaults.agent;
 }
 
 export function workspaceDir(override?: string): string {

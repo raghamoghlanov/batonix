@@ -87,6 +87,12 @@ export interface AgentAdapter {
   /** Shown to the human when the CLI reports an expired login. */
   readonly loginHint: string;
   doctor(): Promise<DoctorCheck[]>;
+  /**
+   * The model ids the CLI accepts, checked before a run starts. Undefined when
+   * the CLI has no way to list them (any id passes); throws when it should
+   * list them but cannot, such as a missing binary.
+   */
+  listModels(): Promise<string[] | undefined>;
   /** Runs one agent session; always ends with exactly one `done` or `error` event. */
   run(task: AgentTask): AsyncIterable<AgentEvent>;
   /**

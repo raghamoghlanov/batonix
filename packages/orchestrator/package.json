@@ -7,7 +7,7 @@
   "type": "module",
   "exports": {
     "./graph": "./src/graph/graph.ts",
-    "./roles": "./src/roles/roles.ts",
+    "./agent-check": "./src/roles/agent-check.ts",
     "./state": "./src/graph/state.ts",
     "./usage-report": "./src/usage-report.ts"
   },

@@ -5,6 +5,7 @@ import {
   AntigravityAdapter,
   AntigravityStream,
   classifyAntigravityFailure,
+  parseModels,
   parseQuota,
   permissionRules,
   promptText,
@@ -350,5 +351,18 @@ describe("AntigravityAdapter.buildArgs", () => {
 
     expect(args.slice(-2)).toEqual(["--conversation", CONVERSATION]);
     expect(args[1]).toBe("Implement T-001.");
+  });
+});
+
+describe("parseModels", () => {
+  it("takes the id column of `agy models`", () => {
+    const stdout =
+      "gemini-4-neon-high\tGemini 4 Neon (High)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n";
+
+    expect(parseModels(stdout)).toEqual(["gemini-4-neon-high", "claude-opus-5-5-low"]);
+  });
+
+  it("skips lines that are not a model", () => {
+    expect(parseModels("Fetching available models...\n\n")).toEqual([]);
   });
 });

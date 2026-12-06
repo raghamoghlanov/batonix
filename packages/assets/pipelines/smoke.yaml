@@ -6,6 +6,7 @@
 workspace: ~/batonix-smoke-ws
 
 defaults:
+  agent: claude/haiku
   max_attempts: 2
   timeout_minutes: 10
   transient_retries: 1
@@ -13,16 +14,9 @@ defaults:
   command_timeout_minutes: 3
   max_tasks: 2 # the Tech Lead gets a validation retry if it writes more
 
-# Switch a role to sonnet here if haiku cannot finish it.
+# Every role on haiku; give one { agent: claude/sonnet } here if haiku cannot finish it.
 roles:
-  business-analyst: { model: haiku }
-  designer: { model: haiku }
-  data-analyst: { model: haiku }
-  architect: { model: haiku }
-  tech-lead: { model: haiku }
-  qa: { model: haiku }
-  developer: { model: haiku }
-  reviewer: { provider: antigravity, model: gemini-4-neon-low } # as in default.yaml, but cheap
+  reviewer: { agent: antigravity/gemini-4-neon-low } # as in default.yaml, but cheap
 
 gates:
   prd: false

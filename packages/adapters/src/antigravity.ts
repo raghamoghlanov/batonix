@@ -56,7 +56,8 @@ export interface PermissionRules {
 
 const execFileAsync = promisify(execFile);
 
-const QUOTA_TIMEOUT_MS = 20_000;
+/** For `agy usage` and `agy models`, which answer without an agent turn. */
+const INFO_COMMAND_TIMEOUT_MS = 20_000;
 
 /**
  * Antigravity CLI adapter (`agy`, formerly the Gemini CLI): runs `agy --print`
@@ -67,6 +68,7 @@ export class AntigravityAdapter implements AgentAdapter {
   readonly capabilities = { resume: true };
   readonly loginHint = "run `agy` in a terminal and sign in with your Google account";
   private readonly bin: string;
+  private models?: Promise<string[]>;
 
   constructor(bin = process.env.BATONIX_ANTIGRAVITY_BIN ?? "agy") {
     this.bin = bin;
@@ -116,6 +118,13 @@ export class AntigravityAdapter implements AgentAdapter {
           : "using the subscription",
       },
     ];
+  }
+
+  /** `agy models`, read once per process; spends no quota. */
+  listModels(): Promise<string[]> {
+    this.models ??= readModels(this.bin);
+
+    return this.models;
   }
 
   async *run(task: AgentTask): AsyncGenerator<AgentEvent> {
@@ -402,6 +411,37 @@ function tokenUsage(tokens: AntigravityTokens): TokenUsage {
   };
 }
 
+// --- Models -------------------------------------------------------------------
+
+async function readModels(bin: string): Promise<string[]> {
+  try {
+    const { stdout } = await execFileAsync(bin, ["models"], {
+      env: childEnv(),
+      timeout: INFO_COMMAND_TIMEOUT_MS,
+    });
+
+    return parseModels(stdout);
+  } catch (error) {
+    throw new BatonixError("Fatal", `cannot list the agy models: ${modelsFailure(bin, error)}`);
+  }
+}
+
+function modelsFailure(bin: string, error: unknown): string {
+  if ((error as NodeJS.ErrnoException).code === "ENOENT") return `agy CLI not found (${bin})`;
+
+  const stderr = (error as { stderr?: string }).stderr;
+
+  return lastLines(stderr ?? String(error), null);
+}
+
+/** `agy models` prints one "<id>\t<display name>" line per model. */
+export function parseModels(stdout: string): string[] {
+  return stdout
+    .split("\n")
+    .map((line) => line.split("\t")[0]?.trim() ?? "")
+    .filter((id) => id && !id.includes(" "));
+}
+
 // --- Account quota ------------------------------------------------------------
 
 /**
@@ -412,7 +452,7 @@ export async function readQuota(bin: string): Promise<Record<string, LimitWindow
   try {
     const { stdout } = await execFileAsync(bin, ["usage", "--json"], {
       env: childEnv(),
-      timeout: QUOTA_TIMEOUT_MS,
+      timeout: INFO_COMMAND_TIMEOUT_MS,
     });
 
     return parseQuota(JSON.parse(stdout));

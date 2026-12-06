@@ -1,8 +1,6 @@
 ---
 id: designer
 title: Designer
-provider: claude
-model: sonnet
 allowed_tools: [Read, Write, Edit, Glob, Grep]
 inputs: [docs/00-idea.md, docs/01-prd.md]
 outputs: [docs/02-ux-spec.md]
