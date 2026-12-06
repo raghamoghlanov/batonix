@@ -34,6 +34,10 @@ const PipelineConfig = z.object({
     }),
   roles: z.partialRecord(z.enum(ROLE_IDS), RoleOverride).default({}),
   gates: z.record(z.string(), z.boolean()).default({}),
+  /** Limit window → the share used (0..1) after which no new stage starts until it resets. */
+  budget: z
+    .record(z.string(), z.number().min(0).max(1))
+    .default({ five_hour: 0.9, seven_day: 0.8 }),
 });
 
 export type PipelineConfig = z.infer<typeof PipelineConfig>;

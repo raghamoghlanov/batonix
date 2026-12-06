@@ -28,14 +28,49 @@ export interface AgentTask {
   logFile?: string;
 }
 
+/** Tokens and API-equivalent cost of one model. */
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  /** What the run would cost at API prices; on a subscription nothing is billed. */
+  costUsd: number;
+}
+
+/** One subscription limit window ("five_hour", "seven_day"): the share used, 0..1. */
+export interface LimitWindow {
+  utilization: number;
+  /** Unix seconds. */
+  resetsAt?: number;
+}
+
+/**
+ * What one agent run used: this run only, not the whole session it continued.
+ * The model calls happen inside the agent CLI, so only the adapter can report this.
+ */
+export interface AgentUsage {
+  models: Record<string, TokenUsage>;
+  turns?: number;
+  durationMs?: number;
+  /** The last limit windows the CLI reported during the run. */
+  limits?: Record<string, LimitWindow>;
+}
+
 /** Normalized events: every adapter translates its CLI output into these. */
 export type AgentEvent =
   | { type: "session"; sessionId: string; model?: string }
   | { type: "tool"; name: string; detail?: string }
   | { type: "text"; text: string }
-  | { type: "rate_limit"; status: string; resetsAt?: number; utilization?: number }
-  | { type: "done"; summary: string; durationMs?: number }
-  | { type: "error"; error: FactoryError };
+  | {
+      type: "rate_limit";
+      status: string;
+      resetsAt?: number;
+      utilization?: number;
+      windows?: Record<string, LimitWindow>;
+    }
+  | { type: "done"; summary: string; durationMs?: number; usage?: AgentUsage }
+  | { type: "error"; error: FactoryError; usage?: AgentUsage };
 
 export interface DoctorCheck {
   name: string;

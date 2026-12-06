@@ -1,4 +1,4 @@
-# How the factory works (state: step 3)
+# How the factory works (state: step 3.5)
 
 This document describes how the code works **today**:
 
@@ -31,6 +31,7 @@ Contents:
 12. [What is on disk](#12-what-is-on-disk)
 13. [How to add a new stage](#13-how-to-add-a-new-stage)
 14. [Testing without a subscription](#14-testing-without-a-subscription)
+15. [Usage, cost and the budget](#15-usage-cost-and-the-budget)
 
 ---
 
@@ -99,7 +100,9 @@ three things do not mix.
 | `src/orchestrator/artifacts/review.ts` | Reads the reviewer's report: the verdict in its frontmatter and the blocking findings. |
 | `src/orchestrator/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
 | `src/orchestrator/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `FactoryError`. |
-| `src/orchestrator/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻). |
+| `src/orchestrator/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻ Σ). |
+| `src/orchestrator/budget.ts` | The subscription budget: which limit window is used past its threshold. |
+| `src/orchestrator/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `factory cost`. |
 | `src/adapters/types.ts` | The shared `AgentAdapter` interface every provider implements. |
 | `src/adapters/claude.ts` | The Claude Code implementation. |
 | `src/adapters/registry.ts` | Map of "provider id → adapter". |
@@ -109,6 +112,7 @@ three things do not mix.
 | `src/workspace/worktree.ts` | A git worktree and branch per task; merging the branch back. |
 | `src/workspace/product-commands.ts` | Reads the product's `factory.yaml` (install / check / test commands) and runs them. |
 | `src/workspace/journal.ts` | Stage journal (`.factory/journal.json`) for resuming in the middle of a stage. |
+| `src/workspace/usage.ts` | Usage ledger (`.factory/usage.jsonl`): one line per agent run, and the totals. |
 
 Who imports whom (arrow = "uses"):
 
@@ -143,6 +147,12 @@ graph TD
   runnerts --> registry
   runnerts --> journal
   runnerts --> git[workspace/git.ts]
+  runnerts --> usage[workspace/usage.ts]
+  runnerts --> budget[orchestrator/budget.ts]
+  runnerts --> report[orchestrator/usage-report.ts]
+  report --> usage
+  cli --> report
+  runner --> report
   gatenode --> git
   pausenode --> journal
   registry --> claude[adapters/claude.ts]
@@ -402,6 +412,9 @@ plan:
 
 ```ts
 export async function runStage(stage) {
+  const overBudget = pauseIfOverBudget(stage);
+  if (overBudget) return overBudget;
+
   let run = startOrContinueRun(stage);
 
   while (true) {
@@ -443,12 +456,13 @@ The steps, in the order the file defines them:
 
 | Function | What it does |
 |---|---|
+| `pauseIfOverBudget` | Before anything else: if the last limit windows in the usage ledger are past the `budget` thresholds and have not reset yet, the stage returns a `rate_limit` pause (see section 15). |
 | `startOrContinueRun` | A journal entry with `status: "running"` means the last run never finished: `continueRun` keeps the **same agent session** in mode `interrupted` or `quality`. A finished entry plus feedback for the role (a gate rejection, review findings) → `reviseRun` continues **the same session** in mode `revision`, so the agent keeps its context. Otherwise `startRun`: new `sessionId`, `headBefore` = current HEAD of `cwd`, attempt 1, mode `fresh`. |
-| `runAgentOnce` | Shows the live line (`progress.agentStarted` / `agentStopped`) around `readAgentRun`, which builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: every event → printed, `session` → `markSessionStarted`, `done` / `error` → remembered. |
+| `runAgentOnce` | Shows the live line (`progress.agentStarted` / `agentStopped`) around `readAgentRun`, which builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: every event → printed, `session` → `markSessionStarted`, `done` / `error` → remembered. Then `recordUsage` appends the run's usage (from `done` / `error`) to `.factory/usage.jsonl`. |
 | `promptFor` | A new session gets `taskPrompt` (full task); a resumed one gets `revisionPrompt`, `qualityPrompt` or `interruptedPrompt`. |
 | `reactToError` | A flat list of reactions, see below. Returns `stop(update)` or `retry(run)`. |
 | `retryWithProblems` | Attempt + 1, mode `quality`, the problems go into the next prompt. |
-| `completeStage` | git commit in `cwd` as `factory/<role>`, journal `done`, then merges in what `finish` returned. |
+| `completeStage` | git commit in `cwd` as `factory/<role>`, journal `done`, the `✔` and `Σ` lines, then merges in what `finish` returned. |
 
 `reactToError`:
 
@@ -658,7 +672,8 @@ validation is handled directly in the node's loop, and exhausted attempts become
 `pause(blocked)`.
 
 `FactoryError` is the exception class with the fields `kind`, `resetsAt`, `hint`, `code`.
-`formatResetTime()` turns the limit's unix reset time into `HH:MM`.
+`formatResetTime()` turns the limit's unix reset time into `HH:MM`, with the date in front
+when the reset is more than a day away (the weekly window).
 
 ### progress.ts
 
@@ -672,6 +687,7 @@ Terminal output only. What an agent run looks like:
     ⚠ subscription limit: allowed_warning, 82% used, resets at 08:00
     ↳ Wrote the architecture: Node CLI, SQLite, 6 components.
 ✔ architect          claude/opus  5m00s  docs/04-architecture.md
+    Σ $2.09 · 9 turns · 31.3k out · 5h 57% · 7d 28%
     ⋯ working 2m10s, last activity 40s ago        ← live line while the agent runs
 ```
 
@@ -681,6 +697,7 @@ Terminal output only. What an agent run looks like:
 | `agentStarted` / `agentStopped` | start and stop the live line around one agent run (`runAgentOnce` in the stage runner) |
 | `agentEvent` | `›` the first line of a message from the agent; `▸` a tool call, with paths inside the agent's folder shown relative to it; `⚠` a limit warning, only when its status changes; `↳` up to 3 lines of the agent's final reply |
 | `stageDone` | `✔ business-analyst   claude/opus  1m23s  docs/01-prd.md` |
+| `usage` | `Σ $1.32 · 7 turns · 8.4k out · 5h 57% · 7d 28%`: all runs of the stage (after `✔`) or of the project (after "Pipeline finished"); nothing if no usage was recorded |
 | `commandStart` / `commandDone` | `⚙ test: npm test …` then `✔ test passed in 0m12s`: the orchestrator running a product command in a task stage |
 | `retry` | `  ↻ business-analyst: validation failed: …` |
 | `error` | `✘ …` |
@@ -750,17 +767,18 @@ Terminal questions go through `withTerminal` (opens and always closes readline) 
 (`package.json` → `"bin": { "factory": "src/cli.ts" }`). The top of the file is a table of
 commands (`commander`); each command points to a named handler function defined further down
 (`runIdea`, `resumeProject`, `decideGate`, `abortPipeline`, `showStatus`, `showLogs`,
-`listAllProjects`, `checkSetup`).
+`showCost`, `listAllProjects`, `checkSetup`).
 
 | Command | What it calls |
 |---|---|
 | `factory run <idea.md> [-n name] [-w folder]` | `initProject()` creates the product repo → `drive(project, { projectDir })`, a new graph run. |
-| `factory status [project]` | `inspect()` + the journal. Prints the stages (task stages as `T-003/developer`), gate decisions, how many tasks are merged and the current one, and where the graph is waiting. |
+| `factory status [project]` | `inspect()` + the journal. Prints the stages (task stages as `T-003/developer`), gate decisions, how many tasks are merged and the current one, the project's usage line (`used $… · 5h …%`), and where the graph is waiting. |
 | `factory approve [project]` | Checks the graph is stopped at a gate → `drive(project, Command({ resume: { decision: "approve" } }))`. |
 | `factory reject [project] -m "…"` | The same with `decision: "reject"` and the comment. |
 | `factory resume [project]` | Looks at `inspect()` and picks a case (see below). |
 | `factory abort [project]` | Only for a pause or block: `Command({ resume: { action: "abort" } })`. |
 | `factory logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.factory/runs/<stage>.jsonl` (Claude's raw output) and prints the tool calls and text. |
+| `factory cost [project]` | Reads `.factory/usage.jsonl` and prints `costReport()`: tables by stage, by task and by model (runs, turns, input, cache read / write, output, API $), the total and the last limit windows seen. |
 | `factory list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
 | `factory doctor` | Calls `doctor()` on every adapter: CLI installed, no API key set. |
 
@@ -805,7 +823,10 @@ interface AgentAdapter {
 `run()` receives an `AgentTask` (folder, task, role instructions, model, tools, timeout,
 session id, `resume`, extra readable folders) and yields a stream of **normalized events**:
 `session`, `tool`, `text`, `rate_limit`, `done`, `error`. The role node knows only these
-events and does not know which CLI is underneath. `readableDirs` become `--add-dir <dir>` for
+events and does not know which CLI is underneath. `rate_limit` carries the limit `windows`
+(`five_hour`, `seven_day`: share used and reset time); `done` and `error` carry the run's
+`usage` (`AgentUsage`: tokens and API-equivalent `$` per model, turns, time, the last limit
+windows), **for this run only**, not for the whole session it continued. `readableDirs` become `--add-dir <dir>` for
 Claude: a task stage works in a worktree but reads the templates in the product's `.factory/`.
 
 ### claude.ts: the Claude Code implementation
@@ -838,7 +859,11 @@ parsing anything from the output: the id is already in the journal.
    timeout → `Transient(timeout)`, a successful `result` → `done`, anything else →
    `classifyClaudeFailure()`, which matches the error text against named patterns
    (`RATE_LIMIT_TEXT`, `LOGIN_TEXT`, `SESSION_NOT_FOUND_TEXT`, `BAD_OPTIONS_TEXT`) and the
-   last rate-limit event.
+   last rate-limit event. Both `done` and `error` get `runUsage(outcome)`: the per-model
+   tokens and `$` from the result's `model_usage_since_last_result` (this run only; the
+   result's `total_cost_usd` and `modelUsage` are session totals that grow with every
+   `--resume`, used only when the per-run field is missing), `num_turns`, `duration_ms`, and
+   the windows of the last rate-limit event.
 
 ### registry.ts
 
@@ -927,6 +952,15 @@ task loop, by `T-003/developer`. `stageLogFile(project, key)` gives the stage's 
 
 Why it is needed when LangGraph already has checkpoints: see section 11.
 
+### usage.ts
+
+The usage ledger `.factory/usage.jsonl`: `appendUsage` writes one `UsageRecord` per agent
+run that reported its usage (the stage key, provider, session id, run mode, `ok`, plus the
+`AgentUsage` fields); `readUsage` reads them back. It is append-only, so a crash loses
+nothing. The helpers sum it up: `totalUsage`, `totalsBy(records, groupOf)` (by stage, or by
+task with `taskOf`), `totalsByModel`, and `latestLimits` (the last reported state of each
+limit window). See section 15.
+
 ---
 
 ## 10. End-to-end: `factory run`
@@ -998,6 +1032,7 @@ Why there are two levels:
 | Process killed in the middle of a task stage | checkpoint before it, `currentTask` in the state, journal `T-003/<role>` `running` | the same as for BA: the node reruns in the same worktree and continues the same session |
 | Developer's checks keep failing | `await_human` with `blocked`, the command output as problems, the worktree path | fix by hand in the worktree or answer `retry` |
 | Reviewer sent the task back `review_rounds` times | `blocked` pause on the developer with the findings | `retry` → one more developer round with the findings |
+| A limit window past the `budget` threshold | nothing new: the stage pauses before it starts, `rate_limit` pause with the window's reset time | answers `continue` → the stage checks the budget again: still over and not reset → pauses again; after the reset → runs |
 | Merge conflict | `Fatal` from `mergeTaskBranch`, checkpoint before `merge_task` | merge by hand, commit, then `factory resume` reruns `merge_task`, which skips the merged branch |
 
 ---
@@ -1022,6 +1057,7 @@ CLAUDE.md -> AGENTS.md     so Claude Code reads them automatically
 .factory/                  factory state, not in git
   checkpoints.db           SQLite: the graph state (LangGraph)
   journal.json             stage journal (resume in the middle of a stage)
+  usage.jsonl              usage ledger: tokens, API $ and limits per agent run (factory cost)
   templates/*.md           document templates (layer 3)
   runs/<stage>.jsonl       Claude's raw output, for factory logs (T-003-developer.jsonl …)
 ```
@@ -1048,7 +1084,7 @@ CLAUDE.md, GEMINI.md       symlinks to AGENTS.md
 roles/<id>.md              one role each: frontmatter + instructions (layer 2)
 templates/AGENTS.md        copied into every product repo
 templates/*.md             prd, ux-spec, data-model, architecture, task, review
-pipelines/default.yaml     workspace, limits, gates, per-role overrides
+pipelines/default.yaml     workspace, limits, gates, budget, per-role overrides
 src/                       code (sections above)
 tests/                     vitest
 ```
@@ -1094,7 +1130,10 @@ end-to-end tests replace the agent CLI:
   `--resume` or not), so a test can check what each agent was asked.
 - `FAKE_CLAUDE_SCENARIO` turns on misbehaviours, each happening once: `review-changes`
   (the first review asks for changes), `developer-incomplete` (the first feature is not
-  implemented, so its test fails), `architect-rate-limit` (the Architect hits a limit).
+  implemented, so its test fails), `architect-rate-limit` (the Architect hits a limit),
+  `business-analyst-over-budget` (the BA reports the 5-hour window 95% used).
+- Every successful run reports the same usage (0.25 API-$, 3 turns, 100 output tokens) and
+  limit windows (5h 10%, 7d 20%), so tests can count.
 
 `tests/pipeline.test.ts` runs the real graph, runner, SQLite, git and worktrees with it:
 
@@ -1104,6 +1143,8 @@ end-to-end tests replace the agent CLI:
 | `review-changes` | the reviewer's findings reach the **same** developer session (`--resume`, revision prompt) |
 | `developer-incomplete` | a failed `test` command comes back to the developer as a validation problem |
 | `architect-rate-limit` | the graph pauses with `rate_limit` and finishes after `continue` |
+| usage ledger | every agent run is one line in `usage.jsonl`, in stage order, with the right totals |
+| `business-analyst-over-budget` | the next stage does not start: a `rate_limit` pause that names the budget |
 
 The test pipeline sets `transient_retries: 0`, so a crashing fake fails the test at once
 instead of waiting through the backoff. The whole file runs in a few seconds.
@@ -1114,3 +1155,56 @@ It sets `FACTORY_CLAUDE_BIN`, a separate workspace (`$TMPDIR/factory-fake-ws` un
 idea file, it starts a new project `fake-HHMMSS` with fresh scenario markers; any other
 arguments are passed to `factory` with the same environment (`npm run fake -- approve
 fake-134501`). `FAKE_CLAUDE_SCENARIO` works here too.
+
+---
+
+## 15. Usage, cost and the budget
+
+**Where the numbers come from.** The model calls happen inside the agent CLI, not in our
+process, so tracing libraries that wrap an SDK client (LangSmith, Langtrace, Langfuse's SDK
+wrappers) cannot see them. Claude Code reports them itself: the final `result` line has the
+tokens and API-equivalent cost per model, and `rate_limit_event` has the subscription's
+limit windows. The adapter turns them into `AgentUsage` (section 8).
+
+**What the dollars mean.** On a subscription nothing is billed per token: `$` is what the
+same work would cost at API prices, a measure of its size. The real budget is the limit
+windows: the share of the 5-hour and the 7-day window used.
+
+**The ledger.** `recordUsage` in the stage runner appends one line per agent run to
+`.factory/usage.jsonl`:
+
+```json
+{"at":"2026-12-06T10:00:00.000Z","stage":"T-001/qa","provider":"claude","sessionId":"32370f1f-…",
+ "mode":"quality","ok":true,"turns":2,"durationMs":7850,
+ "models":{"claude-sonnet-5-5":{"inputTokens":4,"outputTokens":716,"cacheReadTokens":236992,
+ "cacheWriteTokens":349026,"costUsd":1.43}},
+ "limits":{"five_hour":{"utilization":0.57,"resetsAt":1796513400},"seven_day":{…}}}
+```
+
+Failed runs that still reported usage (a rate limit, a crash after the result) are recorded
+with `ok: false`. A run that died before its `result` line has no usage and no line.
+
+**Where it is shown.** `Σ` under each stage's `✔` (all runs of that stage), `Σ` after
+"Pipeline finished" (the whole project), a `used` line in `factory status`, and the tables
+of `factory cost`.
+
+**The budget.** `budget` in `pipelines/default.yaml` maps a limit window to a share (0..1):
+
+```yaml
+budget:
+  five_hour: 0.9
+  seven_day: 0.8
+```
+
+`pauseIfOverBudget` runs at the start of every stage. It takes the last windows from the
+ledger (`latestLimits`) and asks `budgetBreach()` for the first window past its threshold
+that has not reset yet. If there is one, the stage pauses as `rate_limit` with that
+window's reset time, so the runner says "Wait until …" and `factory resume` continues. A
+window that already reset, or never said when it resets, never holds the pipeline. The
+windows are the subscription's, shared with everything else you run on it, but the ledger
+only knows what this project's agents last saw. `1` turns a threshold off.
+
+**Later.** The ledger is the factory's own record; an optional exporter to a self-hosted
+Langfuse (a trace per run, a span per stage or task, a generation per agent run with its
+tokens and `$`) can be built on top of it.
+

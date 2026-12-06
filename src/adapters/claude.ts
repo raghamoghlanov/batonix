@@ -4,7 +4,15 @@ import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { FactoryError } from "../orchestrator/errors.ts";
 import { childEnv, runCommand } from "./env.ts";
-import type { AgentAdapter, AgentEvent, AgentTask, DoctorCheck } from "./types.ts";
+import type {
+  AgentAdapter,
+  AgentEvent,
+  AgentTask,
+  AgentUsage,
+  DoctorCheck,
+  LimitWindow,
+  TokenUsage,
+} from "./types.ts";
 
 type RateLimitInfo = Extract<AgentEvent, { type: "rate_limit" }>;
 
@@ -15,10 +23,23 @@ interface ClaudeResult {
   result?: string;
   session_id?: string;
   duration_ms?: number;
+  num_turns?: number;
+  /** Totals of the whole session: they grow with every --resume. */
+  modelUsage?: Record<string, ClaudeModelUsage>;
+  /** This run only. Older CLIs lack it; then modelUsage is used. */
+  model_usage_since_last_result?: Record<string, ClaudeModelUsage>;
+}
+
+interface ClaudeModelUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  costUSD?: number;
 }
 
 /** What the stream told us before the process exited. */
-interface StreamOutcome {
+export interface StreamOutcome {
   result?: ClaudeResult;
   rateLimit?: RateLimitInfo;
 }
@@ -120,9 +141,10 @@ export class ClaudeAdapter implements AgentAdapter {
     if (timedOut) return errorEvent(timeoutError(task.timeoutMs));
 
     const result = outcome.result;
+    const usage = runUsage(outcome);
 
     if (result && !result.is_error && result.subtype === "success") {
-      return { type: "done", summary: result.result ?? "", durationMs: result.duration_ms };
+      return { type: "done", summary: result.result ?? "", durationMs: result.duration_ms, usage };
     }
 
     return errorEvent(
@@ -134,6 +156,7 @@ export class ClaudeAdapter implements AgentAdapter {
         rateLimit: outcome.rateLimit,
         loginHint: this.loginHint,
       }),
+      usage,
     );
   }
 
@@ -235,14 +258,44 @@ function parseJsonLine(line: string): Record<string, unknown> | undefined {
   }
 }
 
-function errorEvent(error: FactoryError): AgentEvent {
-  return { type: "error", error };
+function errorEvent(error: FactoryError, usage?: AgentUsage): AgentEvent {
+  return { type: "error", error, usage };
 }
 
 function timeoutError(timeoutMs: number): FactoryError {
   return new FactoryError("Transient", `timeout ${Math.round(timeoutMs / 60000)} min`, {
     code: "timeout",
   });
+}
+
+// --- Usage --------------------------------------------------------------------
+
+/** Tokens, cost and limits of this run, from the final `result` line and the last limit event. */
+export function runUsage(outcome: StreamOutcome): AgentUsage | undefined {
+  const result = outcome.result;
+
+  if (!result) return undefined;
+
+  const perModel = result.model_usage_since_last_result ?? result.modelUsage ?? {};
+
+  return {
+    models: Object.fromEntries(
+      Object.entries(perModel).map(([model, usage]) => [model, tokenUsage(usage)]),
+    ),
+    turns: result.num_turns,
+    durationMs: result.duration_ms,
+    limits: outcome.rateLimit?.windows,
+  };
+}
+
+function tokenUsage(usage: ClaudeModelUsage): TokenUsage {
+  return {
+    inputTokens: usage.inputTokens ?? 0,
+    outputTokens: usage.outputTokens ?? 0,
+    cacheReadTokens: usage.cacheReadInputTokens ?? 0,
+    cacheWriteTokens: usage.cacheCreationInputTokens ?? 0,
+    costUsd: usage.costUSD ?? 0,
+  };
 }
 
 // --- Stream events ------------------------------------------------------------
@@ -266,14 +319,38 @@ function sessionEvent(record: Record<string, unknown>): AgentEvent {
 
 function rateLimitEvent(record: Record<string, unknown>): AgentEvent {
   const info = (record.rate_limit_info ?? {}) as Record<string, unknown>;
-  const windows = (info.unifiedWindows ?? {}) as Record<string, { utilization?: number }>;
+  const windows = limitWindows(info.unifiedWindows);
 
   return {
     type: "rate_limit",
     status: String(info.status ?? "unknown"),
     resetsAt: typeof info.resetsAt === "number" ? info.resetsAt : undefined,
-    utilization: windows[String(info.rateLimitType)]?.utilization,
+    utilization: windows?.[String(info.rateLimitType)]?.utilization,
+    windows,
   };
+}
+
+/** `unifiedWindows`: { five_hour: { utilization, resetsAt }, seven_day: { … } }. */
+function limitWindows(raw: unknown): Record<string, LimitWindow> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+
+  const windows = Object.entries(raw as Record<string, Record<string, unknown>>).flatMap(
+    ([name, window]) =>
+      typeof window?.utilization === "number"
+        ? [
+            [
+              name,
+              { utilization: window.utilization, resetsAt: numberOrUndefined(window.resetsAt) },
+            ],
+          ]
+        : [],
+  );
+
+  return windows.length > 0 ? Object.fromEntries(windows) : undefined;
+}
+
+function numberOrUndefined(value: unknown): number | undefined {
+  return typeof value === "number" ? value : undefined;
 }
 
 function assistantEvents(record: Record<string, unknown>): AgentEvent[] {

@@ -71,6 +71,11 @@ export const progress = {
     );
   },
 
+  /** What a stage or the whole run used, under its ✔ line; nothing if usage is unknown. */
+  usage(summary: string) {
+    if (summary) print(dim(`    Σ ${summary}`));
+  },
+
   /** The orchestrator runs a product command (install / check / test) itself. */
   commandStart(name: string, command: string) {
     print(dim(`    ⚙ ${name}: ${command} …`));

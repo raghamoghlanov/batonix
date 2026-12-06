@@ -25,6 +25,7 @@ factory reject habit-tracker -m "what to fix"
 factory resume habit-tracker                 # continue after a crash / rate limit / login / block
 factory logs business-analyst habit-tracker  # what the agent did
 factory logs T-003/developer habit-tracker   # the same for one stage of a task
+factory cost habit-tracker                   # tokens, API-equivalent $ and limits by stage, task, model
 ```
 
 In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]pprove [e]dit [r]eject [q]uit`.
@@ -43,7 +44,7 @@ In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]ppro
 The product's `factory.yaml` (created by the setup task) names its `install`, `check` and
 `test` commands; the factory runs them itself to decide whether a task is done.
 
-Gates are switched on and off in `pipelines/default.yaml`.
+Gates are switched on and off in `pipelines/default.yaml`. The `budget` there pauses the pipeline before a stage once a subscription limit window (5-hour, 7-day) is used past a share; every agent run's tokens, API-equivalent cost and limits go to `.factory/usage.jsonl` (`factory cost`).
 
 ## How it works
 
@@ -53,7 +54,7 @@ Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARC
 |---|---|
 | `roles/<id>.md` | role: frontmatter (provider, model, tools, inputs/outputs, template) + agent instructions |
 | `templates/` | artifact templates (`prd`, `ux-spec`, `data-model`, `architecture`, `task`, `review`) and shared agent rules (`AGENTS.md`) |
-| `pipelines/default.yaml` | workspace folder, limits, gates, per-role provider/model overrides |
+| `pipelines/default.yaml` | workspace folder, limits, gates, subscription budget, per-role provider/model overrides |
 | `src/orchestrator/graph/graph.ts` | stage order (the LangGraph graph) |
 | `src/orchestrator/nodes/` | `stage-runner.ts` (runs the agent, validation, retries, resume), document and task stages, task loop, gates, pause |
 | `src/adapters/` | the common `AgentAdapter` interface and `claude.ts` |

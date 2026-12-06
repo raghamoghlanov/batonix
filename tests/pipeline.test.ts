@@ -24,6 +24,7 @@ process.env.FACTORY_CLAUDE_BIN = join(import.meta.dirname, "fake-agent", "fake-c
 
 const { drive, inspect } = await import("../src/runner.ts");
 const { initProject } = await import("../src/workspace/project.ts");
+const { readUsage, totalUsage } = await import("../src/workspace/usage.ts");
 
 interface FakeCall {
   role: string;
@@ -98,6 +99,46 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
 
     expect(existsSync(join(project.dir, "docs/reports/review-T-002.md"))).toBe(true);
     expect(existsSync(`${project.dir}.worktrees/T-002`)).toBe(false);
+  });
+
+  it("records the usage of every agent run in the ledger", async () => {
+    const project = newProject("ledger");
+
+    await drive(project, { projectDir: project.dir });
+
+    const records = readUsage(project);
+
+    expect(records.map((record) => record.stage)).toEqual([
+      "business-analyst",
+      "designer",
+      "data-analyst",
+      "architect",
+      "tech-lead",
+      "T-001/developer",
+      "T-001/reviewer",
+      "T-002/qa",
+      "T-002/developer",
+      "T-002/reviewer",
+    ]);
+    expect(records[0]).toMatchObject({ provider: "claude", mode: "fresh", ok: true, turns: 3 });
+    expect(records[0]?.limits?.five_hour?.utilization).toBe(0.1);
+    expect(totalUsage(records)).toMatchObject({ runs: 10, costUsd: 2.5, outputTokens: 1000 });
+  });
+
+  it("pauses before the next stage when the 5-hour window is past the budget", async () => {
+    process.env.FAKE_CLAUDE_SCENARIO = "business-analyst-over-budget";
+
+    const project = newProject("budget");
+
+    await drive(project, { projectDir: project.dir });
+
+    const { interrupt } = await stateOf(project);
+
+    expect(interrupt).toMatchObject({ kind: "rate_limit", stage: "designer" });
+    expect(String((interrupt as { message: string }).message)).toContain(
+      "budget: the 5h limit is 95%",
+    );
+    expect(callsOf("Designer")).toHaveLength(0);
   });
 
   it("sends the task back to the same developer session when the reviewer asks for changes", async () => {

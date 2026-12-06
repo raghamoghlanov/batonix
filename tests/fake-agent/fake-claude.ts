@@ -10,7 +10,8 @@
  *
  * FAKE_CLAUDE_STATE: a folder where it logs every call (calls.jsonl) and keeps
  * counters. FAKE_CLAUDE_SCENARIO: comma-separated misbehaviours, each happening
- * once: review-changes, developer-incomplete, architect-rate-limit.
+ * once: review-changes, developer-incomplete, architect-rate-limit,
+ * business-analyst-over-budget (reports the 5-hour window 95% used).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -36,6 +37,15 @@ const TASK_ROLES: Record<string, (id: string) => void> = {
   Reviewer: writeReview,
 };
 
+/** Every run costs the same, so tests can count: 0.25 API-dollars and 100 output tokens. */
+const RUN_USAGE = {
+  inputTokens: 10,
+  outputTokens: 100,
+  cacheReadInputTokens: 1000,
+  cacheCreationInputTokens: 200,
+  costUSD: 0.25,
+};
+
 const call = readCall(process.argv.slice(2));
 
 logCall(call);
@@ -48,12 +58,32 @@ if (!rateLimited) succeed(call);
 
 function succeed(call: Call): void {
   act(call);
+  emitLimits(happensOnce(`${call.role}-over-budget`) ? 0.95 : 0.1);
   emit({
     type: "result",
     subtype: "success",
     is_error: false,
     result: "done",
     session_id: call.sessionId,
+    num_turns: 3,
+    duration_ms: 1000,
+    model_usage_since_last_result: { fake: RUN_USAGE },
+  });
+}
+
+function emitLimits(fiveHourUsed: number): void {
+  const now = Math.floor(Date.now() / 1000);
+
+  emit({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      status: "allowed",
+      rateLimitType: "five_hour",
+      unifiedWindows: {
+        five_hour: { utilization: fiveHourUsed, resetsAt: now + 3600 },
+        seven_day: { utilization: 0.2, resetsAt: now + 5 * 86400 },
+      },
+    },
   });
 }
 

@@ -12,7 +12,9 @@ import type {
   PauseInfo,
 } from "./orchestrator/graph/state.ts";
 import { bold, cyan, dim, green, progress, red, yellow } from "./orchestrator/progress.ts";
+import { projectSummary } from "./orchestrator/usage-report.ts";
 import type { Project } from "./workspace/project.ts";
+import { readUsage } from "./workspace/usage.ts";
 
 type ResumeValue = GateAnswer | PauseAnswer;
 
@@ -86,6 +88,7 @@ async function inputAfterStop(project: Project): Promise<GraphInput | undefined>
 
 function printFinished(project: Project): void {
   console.log(`\n${green("■")} Pipeline finished. Product repo: ${project.dir}`);
+  progress.usage(projectSummary(readUsage(project)));
 }
 
 /** Decides how to answer an interrupt; returns undefined to stop and exit. */

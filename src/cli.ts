@@ -8,9 +8,11 @@ import { FactoryError } from "./orchestrator/errors.ts";
 import type { CurrentTask, InterruptPayload, StageStatus } from "./orchestrator/graph/state.ts";
 import { bold, dim, green, progress, red, yellow } from "./orchestrator/progress.ts";
 import { isRoleId, ROLE_IDS, TASK_ROLE_IDS } from "./orchestrator/roles/role-ids.ts";
+import { costReport, projectSummary } from "./orchestrator/usage-report.ts";
 import { drive, handleInterrupt, inspect } from "./runner.ts";
 import { Journal, type JournalEntry, stageLogFile } from "./workspace/journal.ts";
 import { initProject, listProjects, type Project, resolveProject } from "./workspace/project.ts";
+import { readUsage, usageFile } from "./workspace/usage.ts";
 
 // --- Commands -----------------------------------------------------------------
 
@@ -67,6 +69,12 @@ cli
   .argument("[project]", "project path or name")
   .option("-n, --lines <n>", "how many recent actions to show", "40")
   .action(showLogs);
+
+cli
+  .command("cost")
+  .description("tokens, API-equivalent cost and subscription limits, by stage, task and model")
+  .argument("[project]", "project path or name")
+  .action(showCost);
 
 cli
   .command("list")
@@ -172,6 +180,10 @@ async function showStatus(arg?: string) {
 
   if (tasks) console.log(tasks);
 
+  const usage = projectSummary(readUsage(project));
+
+  if (usage) console.log(`\n${bold("used")} ${usage}  ${dim("(details: factory cost)")}`);
+
   const whereStopped = whereStoppedLine(interrupt, snapshot.next, Object.keys(journal).length > 0);
 
   if (whereStopped) console.log(`\n${whereStopped}`);
@@ -224,6 +236,18 @@ function whereStoppedLine(
   if (hasStarted) return `${green("■")} Pipeline finished`;
 
   return undefined;
+}
+
+// --- cost -------------------------------------------------------------------
+
+function showCost(arg?: string) {
+  const project = resolveProject(arg);
+
+  console.log(`${bold(project.slug)}  ${dim(usageFile(project))}\n`);
+  console.log(costReport(readUsage(project)).join("\n"));
+  console.log(
+    dim("\nAPI $ is what the runs would cost at API prices; a subscription bills none of it."),
+  );
 }
 
 // --- list -------------------------------------------------------------------

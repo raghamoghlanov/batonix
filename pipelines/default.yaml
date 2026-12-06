@@ -20,3 +20,9 @@ gates:
   prd: true # after the Business Analyst: the PRD
   arch: true # after the Architect: UX spec, data model, architecture
   tasks: false # after the Tech Lead: docs/tasks/ (the task loop starts after it)
+
+# Subscription budget: no new stage starts while a limit window is used past
+# this share (0..1); the pipeline pauses until the window resets. 1 = off.
+budget:
+  five_hour: 0.9
+  seven_day: 0.8 # leaves a fifth of the week for your own work

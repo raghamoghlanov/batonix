@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getAdapter } from "../../adapters/registry.ts";
-import type { AgentAdapter, AgentTask } from "../../adapters/types.ts";
+import type { AgentAdapter, AgentTask, AgentUsage } from "../../adapters/types.ts";
 import { loadPipelineConfig } from "../../config.ts";
 import { commitAll, headSha, resetTo, roleAuthor } from "../../workspace/git.ts";
 import { Journal, type JournalEntry, stageLogFile } from "../../workspace/journal.ts";
 import { type Project, projectAt } from "../../workspace/project.ts";
+import { appendUsage, latestLimits, readUsage } from "../../workspace/usage.ts";
+import { budgetBreach, percent, windowLabel } from "../budget.ts";
 import { FactoryError, formatResetTime } from "../errors.ts";
 import type { FactoryStateT, FactoryUpdate, PauseInfo } from "../graph/state.ts";
 import { progress } from "../progress.ts";
@@ -18,6 +20,7 @@ import {
 } from "../roles/prompts.ts";
 import type { RoleId } from "../roles/role-ids.ts";
 import { loadRole, type RoleSpec } from "../roles/roles.ts";
+import { stageSummary } from "../usage-report.ts";
 
 const BACKOFF_SECONDS = [5, 20, 60];
 
@@ -94,6 +97,10 @@ export function stageBase(roleId: RoleId, key: string, state: FactoryStateT): St
  * the graph routes to the shared pause node.
  */
 export async function runStage(stage: Stage): Promise<FactoryUpdate> {
+  const overBudget = pauseIfOverBudget(stage);
+
+  if (overBudget) return overBudget;
+
   let run = startOrContinueRun(stage);
 
   while (true) {
@@ -197,6 +204,7 @@ async function readAgentRun(
   let entry = run.entry;
   let finished = false;
   let error: FactoryError | undefined;
+  let usage: AgentUsage | undefined;
 
   for await (const event of stage.adapter.run(buildAgentTask(stage, run))) {
     progress.agentEvent(event);
@@ -204,13 +212,31 @@ async function readAgentRun(
     if (event.type === "session") entry = markSessionStarted(stage, entry, event.sessionId);
     if (event.type === "done") finished = true;
     if (event.type === "error") error = event.error;
+    if (event.type === "done" || event.type === "error") usage = event.usage;
   }
+
+  recordUsage(stage, { entry, mode: run.mode }, usage, finished);
 
   if (!finished && !error) {
     error = new FactoryError("Transient", "the agent exited without a result");
   }
 
   return { entry, error };
+}
+
+/** One line in .factory/usage.jsonl per agent run that reported its usage. */
+function recordUsage(stage: Stage, run: StageRun, usage: AgentUsage | undefined, ok: boolean) {
+  if (!usage) return;
+
+  appendUsage(stage.project, {
+    at: new Date().toISOString(),
+    stage: stage.key,
+    provider: stage.adapter.id,
+    sessionId: run.entry.sessionId,
+    mode: run.mode,
+    ok,
+    ...usage,
+  });
 }
 
 function buildAgentTask(stage: Stage, run: StageRun): AgentTask {
@@ -336,6 +362,26 @@ function pauseForRateLimit(stage: Stage, error: FactoryError): FactoryUpdate {
   });
 }
 
+/**
+ * The budget from pipelines/default.yaml: while a subscription limit window is
+ * used past its threshold, no new stage starts. Pauses like a rate limit, so
+ * `factory resume` after the reset just continues.
+ */
+function pauseIfOverBudget(stage: Stage): FactoryUpdate | undefined {
+  const limits = latestLimits(readUsage(stage.project));
+  const breach = budgetBreach(limits, loadPipelineConfig().budget);
+
+  if (!breach) return undefined;
+
+  const window = windowLabel(breach.window);
+
+  return pauseStage(stage, {
+    kind: "rate_limit",
+    message: `budget: the ${window} limit is ${percent(breach.utilization)} used (threshold ${percent(breach.threshold)}), resets at ${formatResetTime(breach.resetsAt)}`,
+    resetsAt: breach.resetsAt,
+  });
+}
+
 function pauseForLogin(stage: Stage, error: FactoryError): FactoryUpdate {
   return pauseStage(stage, { kind: "auth", message: error.message, hint: stage.adapter.loginHint });
 }
@@ -386,6 +432,7 @@ function completeStage(stage: Stage): FactoryUpdate {
   });
 
   progress.stageDone(stage.key, stage.who, stage.startedAt, stage.brief.outputs);
+  progress.usage(stageSummary(readUsage(stage.project), stage.key));
 
   const own = stage.finish(done);
 

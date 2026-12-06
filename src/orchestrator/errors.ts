@@ -58,11 +58,22 @@ export class FactoryError extends Error {
   }
 }
 
+/** "15:30", or "Tue 9 Dec 15:30" when the reset is more than a day away (the weekly window). */
 export function formatResetTime(resetsAt?: number): string {
   if (!resetsAt) return "unknown";
 
-  return new Date(resetsAt * 1000).toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
+  const date = new Date(resetsAt * 1000);
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+  if (resetsAt * 1000 - Date.now() < DAY_MS) return time;
+
+  const day = date.toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
   });
+
+  return `${day} ${time}`;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;

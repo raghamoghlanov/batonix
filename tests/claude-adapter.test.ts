@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ClaudeAdapter, classifyClaudeFailure, parseClaudeEvent } from "../src/adapters/claude.ts";
+import {
+  ClaudeAdapter,
+  classifyClaudeFailure,
+  parseClaudeEvent,
+  runUsage,
+} from "../src/adapters/claude.ts";
 
 describe("parseClaudeEvent", () => {
   it("maps init to a session event", () => {
@@ -38,8 +43,77 @@ describe("parseClaudeEvent", () => {
     });
 
     expect(events).toEqual([
-      { type: "rate_limit", status: "allowed", resetsAt: 1796476200, utilization: 0.66 },
+      {
+        type: "rate_limit",
+        status: "allowed",
+        resetsAt: 1796476200,
+        utilization: 0.66,
+        windows: { five_hour: { utilization: 0.66, resetsAt: 1796476200 } },
+      },
     ]);
+  });
+});
+
+describe("runUsage", () => {
+  const modelUsage = (costUSD: number, outputTokens: number) => ({
+    "claude-sonnet": {
+      inputTokens: 4,
+      outputTokens,
+      cacheReadInputTokens: 100,
+      cacheCreationInputTokens: 50,
+      costUSD,
+    },
+  });
+
+  it("takes this run's usage, not the session totals, and the last limit windows", () => {
+    const usage = runUsage({
+      result: {
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        num_turns: 2,
+        duration_ms: 7850,
+        modelUsage: modelUsage(3.02, 900),
+        model_usage_since_last_result: modelUsage(1.43, 716),
+      },
+      rateLimit: {
+        type: "rate_limit",
+        status: "allowed",
+        windows: { five_hour: { utilization: 0.57 } },
+      },
+    });
+
+    expect(usage).toEqual({
+      models: {
+        "claude-sonnet": {
+          inputTokens: 4,
+          outputTokens: 716,
+          cacheReadTokens: 100,
+          cacheWriteTokens: 50,
+          costUsd: 1.43,
+        },
+      },
+      turns: 2,
+      durationMs: 7850,
+      limits: { five_hour: { utilization: 0.57 } },
+    });
+  });
+
+  it("falls back to the session totals when the CLI has no per-run usage", () => {
+    const usage = runUsage({
+      result: {
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        modelUsage: modelUsage(2, 10),
+      },
+    });
+
+    expect(usage?.models["claude-sonnet"]?.costUsd).toBe(2);
+  });
+
+  it("is unknown without a result line", () => {
+    expect(runUsage({})).toBeUndefined();
   });
 });
 
