@@ -8,7 +8,7 @@ export interface Author {
 }
 
 export function roleAuthor(role: RoleId): Author {
-  return { name: `talos/${role}`, email: `${role}@talos.local` };
+  return { name: `batonix/${role}`, email: `${role}@batonix.local` };
 }
 
 export function git(dir: string, args: string[], author?: Author): string {
@@ -44,7 +44,7 @@ export function commitAll(dir: string, message: string, author?: Author): boolea
     git(
       dir,
       ["commit", "-q", "-m", message],
-      author ?? { name: "talos/human", email: "human@talos.local" },
+      author ?? { name: "batonix/human", email: "human@batonix.local" },
     );
   }
 

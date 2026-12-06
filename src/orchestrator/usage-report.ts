@@ -14,7 +14,7 @@ import { bold, dim } from "./progress.ts";
 
 /**
  * How usage is shown: one short line for the progress output and the tables
- * of `talos cost`. The dollars are API-equivalent: on a subscription they
+ * of `batonix cost`. The dollars are API-equivalent: on a subscription they
  * show the size of the work, the limit windows show what it really costs.
  */
 
@@ -30,7 +30,7 @@ export function usageSummary(totals: UsageTotals, limits: Record<string, LimitWi
   ].join(" · ");
 }
 
-/** The total of the whole project, for the end of a run and `talos status`. */
+/** The total of the whole project, for the end of a run and `batonix status`. */
 export function projectSummary(records: UsageRecord[]): string {
   return usageSummary(totalUsage(records), latestLimits(records));
 }
@@ -49,13 +49,13 @@ function limitParts(limits: Record<string, LimitWindow>): string[] {
   );
 }
 
-// --- talos cost -------------------------------------------------------------
+// --- batonix cost -------------------------------------------------------------
 
 const NAME_WIDTH = 22;
 const HEADER = ["runs", "turns", "input", "cache read", "cache write", "output", "API $"];
 const COLUMN_WIDTHS = [5, 6, 9, 11, 12, 9, 9];
 
-/** The tables of `talos cost`: by stage, by task, by model, then the limit windows. */
+/** The tables of `batonix cost`: by stage, by task, by model, then the limit windows. */
 export function costReport(records: UsageRecord[]): string[] {
   if (records.length === 0) return [dim("no agent runs recorded yet")];
 

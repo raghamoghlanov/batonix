@@ -197,13 +197,13 @@ describe("ClaudeAdapter.buildArgs", () => {
   it("lets the agent read extra folders with --add-dir", () => {
     const args = new ClaudeAdapter().buildArgs({
       ...task,
-      readableDirs: ["/p/.talos/templates"],
+      readableDirs: ["/p/.batonix/templates"],
       resume: false,
     });
 
     expect(args.slice(args.indexOf("--add-dir"), args.indexOf("--add-dir") + 2)).toEqual([
       "--add-dir",
-      "/p/.talos/templates",
+      "/p/.batonix/templates",
     ]);
   });
 

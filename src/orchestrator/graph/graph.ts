@@ -7,10 +7,10 @@ import { pauseNode } from "../nodes/pause-node.ts";
 import { pickTaskNode } from "../nodes/pick-task-node.ts";
 import { makeRoleNode } from "../nodes/role-node.ts";
 import { makeTaskRoleNode } from "../nodes/task-role-nodes.ts";
-import { TalosState, type TalosStateT } from "./state.ts";
+import { BatonixState, type BatonixStateT } from "./state.ts";
 
 /**
- * The Talos pipeline as a LangGraph state machine:
+ * The Batonix pipeline as a LangGraph state machine:
  *
  *   BA → GATE prd → Designer → Data Analyst → Architect → GATE arch → Tech Lead → GATE tasks
  *      → task loop → end
@@ -47,10 +47,10 @@ export type NextNode = NodeName | typeof END;
 
 const DESTINATIONS: NextNode[] = [...NODE_NAMES, END];
 
-const route = (state: TalosStateT): string => (state.pause ? "await_human" : state.next || END);
+const route = (state: BatonixStateT): string => (state.pause ? "await_human" : state.next || END);
 
 export function buildGraph() {
-  return new StateGraph(TalosState)
+  return new StateGraph(BatonixState)
     .addNode("business-analyst", makeRoleNode("business-analyst", "gate_prd"))
     .addNode(
       "gate_prd",

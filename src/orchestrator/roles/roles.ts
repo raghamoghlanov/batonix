@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { parse as parseYamlString } from "yaml";
 import { z } from "zod";
 import type { ProviderId } from "../../adapters/types.ts";
-import { loadPipelineConfig, TALOS_ROOT } from "../../config.ts";
+import { BATONIX_ROOT, loadPipelineConfig } from "../../config.ts";
 import { splitFrontmatter } from "../artifacts/frontmatter.ts";
-import { TalosError } from "../errors.ts";
+import { BatonixError } from "../errors.ts";
 import { ROLE_IDS, type RoleId } from "./role-ids.ts";
 
 /**
@@ -43,12 +43,12 @@ export interface RoleSpec {
 }
 
 export function loadRole(id: RoleId): RoleSpec {
-  const file = join(TALOS_ROOT, "roles", `${id}.md`);
+  const file = join(BATONIX_ROOT, "roles", `${id}.md`);
   const { frontmatter, body } = requireFrontmatter(file, readRoleFile(file));
   const fm = parseFrontmatter(file, frontmatter);
 
   if (fm.id !== id) {
-    throw new TalosError("Fatal", `${file} declares id "${fm.id}", expected "${id}"`);
+    throw new BatonixError("Fatal", `${file} declares id "${fm.id}", expected "${id}"`);
   }
 
   return withPipelineOverrides(fm, body);
@@ -58,14 +58,14 @@ function readRoleFile(file: string): string {
   try {
     return readFileSync(file, "utf8");
   } catch {
-    throw new TalosError("Fatal", `role file not found: ${file}`);
+    throw new BatonixError("Fatal", `role file not found: ${file}`);
   }
 }
 
 function requireFrontmatter(file: string, raw: string): { frontmatter: string; body: string } {
   const parts = splitFrontmatter(raw);
 
-  if (!parts) throw new TalosError("Fatal", `${file} has no YAML frontmatter`);
+  if (!parts) throw new BatonixError("Fatal", `${file} has no YAML frontmatter`);
 
   return parts;
 }
@@ -74,7 +74,7 @@ function parseFrontmatter(file: string, yaml: string): RoleFrontmatter {
   const parsed = RoleFrontmatter.safeParse(parseYamlString(yaml));
 
   if (!parsed.success) {
-    throw new TalosError("Fatal", `invalid frontmatter in ${file}: ${parsed.error.message}`);
+    throw new BatonixError("Fatal", `invalid frontmatter in ${file}: ${parsed.error.message}`);
   }
 
   return parsed.data;

@@ -2,7 +2,7 @@
 /**
  * A stand-in for the `claude` CLI, so the whole graph can be tested without
  * spending a subscription. The adapter starts it instead of claude when
- * TALOS_CLAUDE_BIN points here.
+ * BATONIX_CLAUDE_BIN points here.
  *
  * It reads the same arguments claude gets, finds the role from the
  * "# Role: …" line of the system prompt, writes a canned result for that role
@@ -139,7 +139,7 @@ function taskId(call: Call): string {
 }
 
 function writeFilledTemplate(output: string, template: string): void {
-  const text = readFileSync(join(".talos", "templates", template), "utf8");
+  const text = readFileSync(join(".batonix", "templates", template), "utf8");
 
   write(output, text.replace(/<!--[\s\S]*?-->/g, "Filled in by the fake agent."));
 }
@@ -192,7 +192,7 @@ function implement(id: string): void {
 }
 
 function writeProjectSetup(): void {
-  write("talos.yaml", 'check: "true"\ntest: sh tests/run.sh\n');
+  write("batonix.yaml", 'check: "true"\ntest: sh tests/run.sh\n');
   write(
     "tests/run.sh",
     'for t in tests/*.test.sh; do [ -e "$t" ] || continue; sh "$t" || exit 1; done\n',

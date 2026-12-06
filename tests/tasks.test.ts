@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { TALOS_ROOT } from "../src/config.ts";
+import { BATONIX_ROOT } from "../src/config.ts";
 import {
   findDependencyCycle,
   nextReadyTask,
@@ -11,7 +11,7 @@ import {
   validateTaskFolder,
 } from "../src/orchestrator/artifacts/tasks.ts";
 
-const TEMPLATE = join(TALOS_ROOT, "templates", "task.md");
+const TEMPLATE = join(BATONIX_ROOT, "templates", "task.md");
 
 function taskFile(id: string, dependsOn: string[] = [], body = filledBody()): string {
   return [
@@ -39,7 +39,7 @@ function filledBody(): string {
 }
 
 function projectWithTasks(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "talos-tasks-"));
+  const dir = mkdtempSync(join(tmpdir(), "batonix-tasks-"));
 
   mkdirSync(join(dir, "docs", "tasks"), { recursive: true });
 

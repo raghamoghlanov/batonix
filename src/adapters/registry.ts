@@ -1,4 +1,4 @@
-import { TalosError } from "../orchestrator/errors.ts";
+import { BatonixError } from "../orchestrator/errors.ts";
 import { ClaudeAdapter } from "./claude.ts";
 import type { AgentAdapter, ProviderId } from "./types.ts";
 
@@ -14,7 +14,7 @@ export function getAdapter(id: ProviderId): AgentAdapter {
   const adapter = adapters[id];
 
   if (!adapter) {
-    throw new TalosError(
+    throw new BatonixError(
       "Fatal",
       `provider "${id}" is not connected yet. Available: ${Object.keys(adapters).join(", ")}`,
     );

@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { Command } from "@langchain/langgraph";
 import { Command as Cli } from "commander";
 import { listAdapters } from "./adapters/registry.ts";
-import { workspaceDir } from "./config.ts";
-import { TalosError } from "./orchestrator/errors.ts";
+import { batonixVersion, workspaceDir } from "./config.ts";
+import { BatonixError } from "./orchestrator/errors.ts";
 import type { CurrentTask, InterruptPayload, StageStatus } from "./orchestrator/graph/state.ts";
 import { bold, dim, green, progress, red, yellow } from "./orchestrator/progress.ts";
 import { isRoleId, ROLE_IDS, TASK_ROLE_IDS } from "./orchestrator/roles/role-ids.ts";
@@ -17,8 +17,9 @@ import { readUsage, usageFile } from "./workspace/usage.ts";
 // --- Commands -----------------------------------------------------------------
 
 const cli = new Cli()
-  .name("talos")
-  .description("Talos, an AI software factory: idea → PRD → architecture → code")
+  .name("batonix")
+  .description("Batonix, an AI software factory: idea → PRD → architecture → code")
+  .version(batonixVersion())
   .showHelpAfterError();
 
 cli
@@ -89,7 +90,7 @@ cli
 try {
   await cli.parseAsync();
 } catch (err) {
-  if (!(err instanceof TalosError)) throw err;
+  if (!(err instanceof BatonixError)) throw err;
 
   progress.error(err.message);
   process.exitCode = 1;
@@ -134,7 +135,7 @@ async function decideGate(
   const { interrupt } = await inspect(project);
 
   if (interrupt?.kind !== "gate") {
-    throw new TalosError("Fatal", "no gate is waiting for a decision (see talos status)");
+    throw new BatonixError("Fatal", "no gate is waiting for a decision (see batonix status)");
   }
 
   await drive(project, new Command({ resume: { decision, comment } }));
@@ -145,7 +146,7 @@ async function abortPipeline(arg?: string) {
   const { interrupt } = await inspect(project);
 
   if (!interrupt || interrupt.kind === "gate") {
-    throw new TalosError("Fatal", "abort only works for a pause/block. At a gate use reject.");
+    throw new BatonixError("Fatal", "abort only works for a pause/block. At a gate use reject.");
   }
 
   await drive(project, new Command({ resume: { action: "abort" } }));
@@ -182,7 +183,7 @@ async function showStatus(arg?: string) {
 
   const usage = projectSummary(readUsage(project));
 
-  if (usage) console.log(`\n${bold("used")} ${usage}  ${dim("(details: talos cost)")}`);
+  if (usage) console.log(`\n${bold("used")} ${usage}  ${dim("(details: batonix cost)")}`);
 
   const whereStopped = whereStoppedLine(interrupt, snapshot.next, Object.keys(journal).length > 0);
 
@@ -232,7 +233,7 @@ function whereStoppedLine(
     return `${yellow("⏸")} Waiting for: decision on gate ${interrupt.gate}`;
   if (interrupt) return `${yellow("⏸")} Waiting for: ${interrupt.kind} — ${interrupt.message}`;
   if (nextNodes.length > 0)
-    return `${yellow("⏸")} Stopped before: ${nextNodes.join(", ")} → talos resume`;
+    return `${yellow("⏸")} Stopped before: ${nextNodes.join(", ")} → batonix resume`;
   if (hasStarted) return `${green("■")} Pipeline finished`;
 
   return undefined;
@@ -256,7 +257,7 @@ async function listAllProjects() {
   const projects = listProjects();
 
   if (projects.length === 0) {
-    console.log(dim(`no projects in ${workspaceDir()}: run talos run <idea.md>`));
+    console.log(dim(`no projects in ${workspaceDir()}: run batonix run <idea.md>`));
 
     return;
   }
@@ -288,7 +289,7 @@ function showLogs(stage: string, arg: string | undefined, opts: { lines: string 
 function requireStageKey(stage: string): void {
   if (isRoleId(stage) || isTaskStageKey(stage)) return;
 
-  throw new TalosError(
+  throw new BatonixError(
     "Fatal",
     `unknown stage "${stage}". Roles: ${ROLE_IDS.join(", ")}; task stages: T-003/${TASK_ROLE_IDS.join("|")}`,
   );
@@ -303,7 +304,7 @@ function isTaskStageKey(stage: string): boolean {
 function logFile(project: Project, stage: string): string {
   const file = stageLogFile(project, stage);
 
-  if (!existsSync(file)) throw new TalosError("Fatal", `no log: ${file}`);
+  if (!existsSync(file)) throw new BatonixError("Fatal", `no log: ${file}`);
 
   return file;
 }

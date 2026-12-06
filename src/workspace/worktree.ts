@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { TalosError } from "../orchestrator/errors.ts";
+import { BatonixError } from "../orchestrator/errors.ts";
 import { branchExists, commitAll, currentBranch, git, isMerged } from "./git.ts";
 import type { Project } from "./project.ts";
 
@@ -39,23 +39,23 @@ function newBranchArgs(project: Project, worktree: TaskWorktree): string[] {
 
 /**
  * Merges the task branch into the base branch with a merge commit. Safe to run
- * again: an already merged branch is skipped. A conflict stops Talos with
+ * again: an already merged branch is skipped. A conflict stops Batonix with
  * instructions instead of guessing.
  */
 export function mergeTaskBranch(project: Project, branch: string, title: string): void {
-  commitAll(project.dir, "talos: customer edits before merge");
+  commitAll(project.dir, "batonix: customer edits before merge");
 
   if (isMerged(project.dir, branch, "HEAD")) return;
 
   try {
-    git(project.dir, ["merge", "--no-ff", "-m", `talos: merge ${branch} (${title})`, branch]);
+    git(project.dir, ["merge", "--no-ff", "-m", `batonix: merge ${branch} (${title})`, branch]);
   } catch {
     git(project.dir, ["merge", "--abort"]);
 
-    throw new TalosError(
+    throw new BatonixError(
       "Fatal",
       `merging ${branch} into ${currentBranch(project.dir)} failed with conflicts. ` +
-        `Merge it by hand in ${project.dir}, commit, then run talos resume.`,
+        `Merge it by hand in ${project.dir}, commit, then run batonix resume.`,
     );
   }
 }

@@ -4,8 +4,8 @@ import type { AgentUsage, LimitWindow, TokenUsage } from "../adapters/types.ts";
 import type { Project } from "./project.ts";
 
 /**
- * The usage ledger: .talos/usage.jsonl, one line per agent run. It is
- * append-only, so a crash never loses earlier runs, and `talos cost` and
+ * The usage ledger: .batonix/usage.jsonl, one line per agent run. It is
+ * append-only, so a crash never loses earlier runs, and `batonix cost` and
  * the progress output read their totals from it.
  */
 export interface UsageRecord extends AgentUsage {
@@ -28,7 +28,7 @@ export interface UsageTotals extends TokenUsage {
 }
 
 export function usageFile(project: Project): string {
-  return join(project.talosDir, "usage.jsonl");
+  return join(project.batonixDir, "usage.jsonl");
 }
 
 export function appendUsage(project: Project, record: UsageRecord): void {

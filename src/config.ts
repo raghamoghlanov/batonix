@@ -5,8 +5,17 @@ import { parse as parseYamlString } from "yaml";
 import { z } from "zod";
 import { ROLE_IDS } from "./orchestrator/roles/role-ids.ts";
 
-/** Root of the Talos repo (roles/, templates/, pipelines/ live here). */
-export const TALOS_ROOT = resolve(import.meta.dirname, "..");
+/** Root of the Batonix repo (roles/, templates/, pipelines/ live here). */
+export const BATONIX_ROOT = resolve(import.meta.dirname, "..");
+
+/** The installed Batonix version, from its package.json. */
+export function batonixVersion(): string {
+  const pkg: { version?: string } = JSON.parse(
+    readFileSync(join(BATONIX_ROOT, "package.json"), "utf8"),
+  );
+
+  return pkg.version ?? "unknown";
+}
 
 const RoleOverride = z.object({
   provider: z.enum(["claude", "codex", "gemini"]).optional(),
@@ -16,7 +25,7 @@ const RoleOverride = z.object({
 });
 
 const PipelineConfig = z.object({
-  workspace: z.string().default("~/Home/github/talos-workspace"),
+  workspace: z.string().default("~/batonix-workspace"),
   defaults: z
     .object({
       max_attempts: z.number().int().positive().default(3),
@@ -52,7 +61,7 @@ let cached: PipelineConfig | undefined;
 export function loadPipelineConfig(): PipelineConfig {
   if (cached) return cached;
 
-  const file = process.env.TALOS_PIPELINE ?? join(TALOS_ROOT, "pipelines", "default.yaml");
+  const file = process.env.BATONIX_PIPELINE ?? join(BATONIX_ROOT, "pipelines", "default.yaml");
   cached = parsePipelineConfig(readFileSync(file, "utf8"));
 
   return cached;
@@ -64,7 +73,7 @@ export function parsePipelineConfig(yamlText: string): PipelineConfig {
 }
 
 export function workspaceDir(override?: string): string {
-  const raw = override ?? process.env.TALOS_WORKSPACE ?? loadPipelineConfig().workspace;
+  const raw = override ?? process.env.BATONIX_WORKSPACE ?? loadPipelineConfig().workspace;
   return resolve(raw.replace(/^~(?=$|\/)/, homedir()));
 }
 

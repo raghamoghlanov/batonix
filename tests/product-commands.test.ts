@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { readProductCommands, runProductCommand } from "../src/workspace/product-commands.ts";
 
 function repoWith(yaml?: string): string {
-  const dir = mkdtempSync(join(tmpdir(), "talos-cmd-"));
+  const dir = mkdtempSync(join(tmpdir(), "batonix-cmd-"));
 
-  if (yaml !== undefined) writeFileSync(join(dir, "talos.yaml"), yaml);
+  if (yaml !== undefined) writeFileSync(join(dir, "batonix.yaml"), yaml);
 
   return dir;
 }
@@ -22,7 +22,7 @@ describe("readProductCommands", () => {
   });
 
   it("reports a missing file", () => {
-    expect(readProductCommands(repoWith()).problems[0]).toMatch(/talos.yaml is missing/);
+    expect(readProductCommands(repoWith()).problems[0]).toMatch(/batonix.yaml is missing/);
   });
 
   it("reports a file without a test command", () => {

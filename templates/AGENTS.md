@@ -10,12 +10,12 @@ They communicate only through files in the repository.
 - `docs/00-idea.md` is the customer's original idea. Do not change it.
 - Write only to the files named in your task.
 - If a document has template headings "## …", keep them verbatim.
-- The `.talos/` folder belongs to the orchestrator: you may read it (templates are in
-  `.talos/templates/`), but must not change it.
+- The `.batonix/` folder belongs to the orchestrator: you may read it (templates are in
+  `.batonix/templates/`), but must not change it.
 
 ## Code
 
-- `talos.yaml` in the repo root names the shell commands the orchestrator runs:
+- `batonix.yaml` in the repo root names the shell commands the orchestrator runs:
   `install` (optional), `check` (lint and type checks) and `test` (all tests, once, no
   watch mode). A task is done only when they all succeed.
 - The orchestrator runs these commands with the tools installed on the machine, as they

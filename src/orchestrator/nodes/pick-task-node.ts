@@ -3,8 +3,8 @@ import { END } from "@langchain/langgraph";
 import { projectAt } from "../../workspace/project.ts";
 import { openTaskWorktree } from "../../workspace/worktree.ts";
 import { nextReadyTask, readTasks, TASKS_DIR, type Task } from "../artifacts/tasks.ts";
-import { TalosError } from "../errors.ts";
-import type { TalosStateT, TalosUpdate } from "../graph/state.ts";
+import { BatonixError } from "../errors.ts";
+import type { BatonixStateT, BatonixUpdate } from "../graph/state.ts";
 import { bold, dim, green, progress } from "../progress.ts";
 
 /**
@@ -12,7 +12,7 @@ import { bold, dim, green, progress } from "../progress.ts";
  * merged, opens its worktree and sends the graph to QA (features) or straight
  * to the developer (setup and chores have nothing to test first).
  */
-export function pickTaskNode(state: TalosStateT): TalosUpdate {
+export function pickTaskNode(state: BatonixStateT): BatonixUpdate {
   const project = projectAt(state.projectDir);
   const tasks = readTasks(join(project.dir, TASKS_DIR));
   const task = nextReadyTask(tasks, state.tasks);
@@ -42,11 +42,11 @@ function firstNodeFor(task: Task): string {
   return task.type === "feature" ? "qa" : "developer";
 }
 
-function finishTaskLoop(tasks: Task[], done: Record<string, unknown>): TalosUpdate {
+function finishTaskLoop(tasks: Task[], done: Record<string, unknown>): BatonixUpdate {
   const left = tasks.filter((task) => !done[task.id]).map((task) => task.id);
 
   if (left.length > 0) {
-    throw new TalosError(
+    throw new BatonixError(
       "Fatal",
       `tasks ${left.join(", ")} can never start: unfinished dependencies`,
     );

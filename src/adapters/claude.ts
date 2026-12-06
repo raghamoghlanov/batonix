@@ -2,7 +2,7 @@ import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
-import { TalosError } from "../orchestrator/errors.ts";
+import { BatonixError } from "../orchestrator/errors.ts";
 import { childEnv, runCommand } from "./env.ts";
 import type {
   AgentAdapter,
@@ -63,7 +63,7 @@ export class ClaudeAdapter implements AgentAdapter {
   readonly loginHint = "run `claude` in a terminal and do /login (Pro/Max subscription)";
   private readonly bin: string;
 
-  constructor(bin = process.env.TALOS_CLAUDE_BIN ?? "claude") {
+  constructor(bin = process.env.BATONIX_CLAUDE_BIN ?? "claude") {
     this.bin = bin;
   }
 
@@ -160,10 +160,13 @@ export class ClaudeAdapter implements AgentAdapter {
     );
   }
 
-  private spawnFailure(error: Error): TalosError {
+  private spawnFailure(error: Error): BatonixError {
     const notFound = (error as NodeJS.ErrnoException).code === "ENOENT";
 
-    return new TalosError("Fatal", notFound ? `claude CLI not found (${this.bin})` : error.message);
+    return new BatonixError(
+      "Fatal",
+      notFound ? `claude CLI not found (${this.bin})` : error.message,
+    );
   }
 }
 
@@ -255,12 +258,12 @@ function parseJsonLine(line: string): Record<string, unknown> | undefined {
   }
 }
 
-function errorEvent(error: TalosError, usage?: AgentUsage): AgentEvent {
+function errorEvent(error: BatonixError, usage?: AgentUsage): AgentEvent {
   return { type: "error", error, usage };
 }
 
-function timeoutError(timeoutMs: number): TalosError {
-  return new TalosError("Transient", `timeout ${Math.round(timeoutMs / 60000)} min`, {
+function timeoutError(timeoutMs: number): BatonixError {
+  return new BatonixError("Transient", `timeout ${Math.round(timeoutMs / 60000)} min`, {
     code: "timeout",
   });
 }
@@ -398,31 +401,31 @@ const SESSION_NOT_FOUND_TEXT = /no conversation found|session .*not found/;
 const BAD_OPTIONS_TEXT = /unknown option|invalid model|not a valid model|error: option/;
 
 /** Maps a failed Claude Code run onto the orchestrator's error classes. */
-export function classifyClaudeFailure(f: ClaudeFailure): TalosError {
+export function classifyClaudeFailure(f: ClaudeFailure): BatonixError {
   const text = `${f.resultText ?? ""}\n${f.stderr}`.toLowerCase();
 
   if (f.rateLimit?.status === "rejected" || RATE_LIMIT_TEXT.test(text)) {
-    return new TalosError("RateLimit", "subscription limit reached", {
+    return new BatonixError("RateLimit", "subscription limit reached", {
       resetsAt: f.rateLimit?.resetsAt,
     });
   }
 
   if (LOGIN_TEXT.test(text)) {
-    return new TalosError("AuthExpired", "the agent needs to log in again", {
+    return new BatonixError("AuthExpired", "the agent needs to log in again", {
       hint: f.loginHint,
     });
   }
 
   if (SESSION_NOT_FOUND_TEXT.test(text)) {
-    return new TalosError("Transient", "agent session not found", { code: "session_not_found" });
+    return new BatonixError("Transient", "agent session not found", { code: "session_not_found" });
   }
 
   if (BAD_OPTIONS_TEXT.test(text)) {
-    return new TalosError("Fatal", `invalid claude launch options: ${shortFailure(f)}`);
+    return new BatonixError("Fatal", `invalid claude launch options: ${shortFailure(f)}`);
   }
 
   // Crashes, overload, network errors and anything unrecognized: bounded retries.
-  return new TalosError("Transient", shortFailure(f), {
+  return new BatonixError("Transient", shortFailure(f), {
     code: f.signal ? `signal_${f.signal}` : undefined,
   });
 }

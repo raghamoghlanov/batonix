@@ -1,10 +1,10 @@
 import { projectAt } from "../../workspace/project.ts";
 import { mergeTaskBranch, removeTaskWorktree } from "../../workspace/worktree.ts";
-import type { TalosStateT, TalosUpdate } from "../graph/state.ts";
+import type { BatonixStateT, BatonixUpdate } from "../graph/state.ts";
 import { green, progress } from "../progress.ts";
 
 /** End of a task-loop round: the approved task branch goes into the base branch. */
-export function mergeTaskNode(state: TalosStateT): TalosUpdate {
+export function mergeTaskNode(state: BatonixStateT): BatonixUpdate {
   const task = state.currentTask;
 
   if (!task) return { next: "pick_task" };

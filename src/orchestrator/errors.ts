@@ -2,12 +2,12 @@
  * Error classes the orchestrator reacts to. Every adapter maps its CLI's own
  * failures onto these, so the graph handles all providers the same way.
  *
- * RateLimit   – subscription window exhausted → pause until reset, then `talos resume`
+ * RateLimit   – subscription window exhausted → pause until reset, then `batonix resume`
  * Transient   – network / crash / timeout     → retry with backoff, resuming the agent session
  * AuthExpired – CLI needs a fresh login        → pause with the adapter's login hint
  * QualityFail – artifact or checks invalid     → retry the same session with concrete feedback
  * Exhausted   – attempts used up               → pause as "blocked", a human decides
- * Fatal       – broken config / missing CLI    → stop the graph; fix and `talos resume`
+ * Fatal       – broken config / missing CLI    → stop the graph; fix and `batonix resume`
  */
 export type ErrorKind =
   | "RateLimit"
@@ -17,7 +17,7 @@ export type ErrorKind =
   | "Exhausted"
   | "Fatal";
 
-export interface TalosErrorInfo {
+export interface BatonixErrorInfo {
   kind: ErrorKind;
   message: string;
   /** Unix seconds when a rate limit window resets. */
@@ -28,7 +28,7 @@ export interface TalosErrorInfo {
   code?: string;
 }
 
-export class TalosError extends Error {
+export class BatonixError extends Error {
   readonly kind: ErrorKind;
   readonly resetsAt?: number;
   readonly hint?: string;
@@ -37,17 +37,17 @@ export class TalosError extends Error {
   constructor(
     kind: ErrorKind,
     message: string,
-    opts: Omit<TalosErrorInfo, "kind" | "message"> = {},
+    opts: Omit<BatonixErrorInfo, "kind" | "message"> = {},
   ) {
     super(message);
-    this.name = `TalosError(${kind})`;
+    this.name = `BatonixError(${kind})`;
     this.kind = kind;
     this.resetsAt = opts.resetsAt;
     this.hint = opts.hint;
     this.code = opts.code;
   }
 
-  toInfo(): TalosErrorInfo {
+  toInfo(): BatonixErrorInfo {
     return {
       kind: this.kind,
       message: this.message,

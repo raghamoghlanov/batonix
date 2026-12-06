@@ -1,8 +1,8 @@
-# Talos pipeline settings. Stage order lives in src/orchestrator/graph.ts;
+# Batonix pipeline settings. Stage order lives in src/orchestrator/graph.ts;
 # this file only parametrizes it.
 
 # Where product repos are created (one folder per idea).
-workspace: ~/Home/github/talos-workspace
+workspace: ~/batonix-workspace
 
 defaults:
   max_attempts: 3 # validation failures before a stage is "blocked"

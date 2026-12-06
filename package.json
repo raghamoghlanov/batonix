@@ -1,18 +1,45 @@
 {
-  "name": "talos",
+  "name": "batonix",
   "version": "0.1.0",
-  "private": true,
-  "description": "Talos, an AI software factory: idea \u2192 PRD \u2192 architecture \u2192 code, orchestrated with LangGraph over subscription-based agent CLIs",
+  "description": "Batonix: an AI software factory. Idea → PRD → architecture → tested code, orchestrated with LangGraph over subscription-based agent CLIs",
+  "license": "MIT",
+  "keywords": [
+    "ai",
+    "agents",
+    "claude-code",
+    "langgraph",
+    "orchestration",
+    "pipeline",
+    "cli",
+    "codegen"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raghamoghlanov/batonix.git"
+  },
+  "homepage": "https://github.com/raghamoghlanov/batonix#readme",
+  "bugs": {
+    "url": "https://github.com/raghamoghlanov/batonix/issues"
+  },
   "type": "module",
   "bin": {
-    "talos": "src/cli.ts"
+    "batonix": "dist/cli.js"
   },
+  "files": [
+    "dist",
+    "roles",
+    "templates",
+    "pipelines",
+    "examples"
+  ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "talos": "node src/cli.ts",
-    "fake": "sh tests/fake-agent/talos-fake.sh",
+    "batonix": "node src/cli.ts",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "fake": "sh tests/fake-agent/batonix-fake.sh",
     "smoke": "sh scripts/smoke.sh",
     "lint": "biome check .",
     "format": "biome format --write .",
@@ -34,5 +61,9 @@
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "better-sqlite3": true,
+    "fsevents": false
   }
 }

@@ -1,103 +1,236 @@
-# Talos
+# Batonix
 
-Idea → PRD → UX spec → data model → architecture → tasks → for each task:
-failing tests → code → review → merge (next: security).
-Each role is performed by an off-the-shelf agent CLI on a **subscription** (currently Claude Code),
-with no API keys. Orchestration is a LangGraph graph; state lives in SQLite (SqliteSaver).
+[![CI](https://github.com/raghamoghlanov/batonix/actions/workflows/ci.yml/badge.svg)](https://github.com/raghamoghlanov/batonix/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/batonix)](https://www.npmjs.com/package/batonix)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**An AI software factory in your terminal.** You write an idea in a markdown file. Batonix
+passes it through a team of AI roles, the way a relay team passes a baton: Business
+Analyst → Designer → Data Analyst → Architect → Tech Lead → QA → Developer → Reviewer.
+At the end you have a git repository with a PRD, a UX spec, a data model, an architecture,
+task files and tested, reviewed code.
+
+```bash
+batonix run ./idea.md --name plant-reminder
+```
+
+> **Status: early alpha (0.1).** The whole pipeline from idea to merged code works, and so
+> do gates, resume and cost tracking. Only Claude Code is supported for now. The security
+> stage is not built yet. See the [roadmap](ROADMAP.md).
+
+## Why Batonix
+
+- **Your subscription, not API keys.** Each role is run by an agent CLI you already pay a
+  flat subscription for (today Claude Code on Pro/Max). Batonix never reads API keys and
+  strips them from the agents' environment, so a run cannot quietly bill your API account.
+- **A process, not one long chat.** Each role has its own instructions, inputs, outputs and
+  a template its document must match. A stage whose output fails validation is retried
+  with feedback. One agent session is not trusted to do everything.
+- **You stay in control.** The pipeline stops at gates (after the PRD and after the
+  architecture) for you to approve, edit or reject with a comment.
+- **Tests decide when code is done.** For each task, QA writes failing tests first and the
+  Developer makes them pass. Batonix runs the product's own install, check and test
+  commands itself and does not let the Developer change the tests. A Reviewer on a
+  different model then approves the task or sends it back.
+- **It survives interruptions.** A crash, a rate limit, an expired login or a closed laptop
+  is not a lost run. `batonix resume` continues from the last checkpoint, and an
+  interrupted stage continues the same agent session.
+- **You see the cost.** Every agent run's tokens, API-equivalent dollars and subscription
+  limit usage are logged. Batonix pauses before it eats your whole weekly limit.
+- **Everything is plain files in git.** Every artifact is a markdown file committed to the
+  product repo, and every task is merged from its own branch. You can read, diff and edit
+  all of it.
+
+## How it works
+
+```
+idea.md
+  → Business Analyst   docs/01-prd.md                ── gate: prd
+  → Designer           docs/02-ux-spec.md
+  → Data Analyst       docs/03-data-model.md
+  → Architect          docs/04-architecture.md       ── gate: arch
+  → Tech Lead          docs/tasks/T-001.md … T-NNN.md (with dependencies)
+  → for each task, on its own branch in its own git worktree:
+        QA (failing tests) → Developer (makes them pass) → Reviewer → merge
+```
+
+The orchestration is a [LangGraph](https://github.com/langchain-ai/langgraphjs) state
+machine with its state in SQLite. Each role is a markdown file in [`roles/`](roles) with
+frontmatter (model, tools, inputs, outputs, template) and the agent's instructions. A
+detailed walkthrough of the code is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Requirements
+
+- **Node.js 24** or newer
+- **git**
+- **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)**, installed and logged
+  in with a Pro or Max subscription (run `claude` once, then `/login`)
+- macOS or Linux (Windows is untested)
 
 ## Install
 
 ```bash
-npm install
-npm install-scripts approve better-sqlite3   # if npm warned about install scripts
-npm link                                     # provides the `talos` command
-talos doctor                                 # claude is installed, no API keys
+npm install -g batonix --allow-scripts=better-sqlite3
+batonix doctor
 ```
 
-## Usage
+`batonix doctor` checks that `claude` is installed and that no API key is set.
+
+<details>
+<summary>Why <code>--allow-scripts=better-sqlite3</code>?</summary>
+
+Batonix saves the pipeline state after every step in a SQLite file
+(`.batonix/checkpoints.db` in the product repo). That file is what lets `batonix resume`
+continue after a crash, a rate limit or a closed laptop. It is written through
+[better-sqlite3](https://github.com/WiseLibs/better-sqlite3), a native module: its install
+script downloads a prebuilt binary for your OS and Node version, or compiles one if none
+fits.
+
+Recent npm versions ask you to approve each dependency that runs an install script. By
+default npm still runs the script and only prints a warning; with
+`strict-allow-scripts=true` in your npm config it refuses to install. The flag approves
+this one package, so the install is quiet and works with either setting. No other
+dependency of Batonix needs an install script. Older npm versions run install scripts
+without asking and ignore the flag.
+
+</details>
+
+<details>
+<summary>Install from source</summary>
 
 ```bash
-talos run ./idea.md --name habit-tracker     # creates ~/Home/github/talos-workspace/habit-tracker and runs the pipeline
-talos list                                   # all projects and where each one stands
-talos status habit-tracker                   # where the pipeline is now
-talos approve habit-tracker                  # approve the gate
-talos reject habit-tracker -m "what to fix"
-talos resume habit-tracker                   # continue after a crash / rate limit / login / block
-talos logs business-analyst habit-tracker    # what the agent did
-talos logs T-003/developer habit-tracker     # the same for one stage of a task
-talos cost habit-tracker                     # tokens, API-equivalent $ and limits by stage, task, model
+git clone https://github.com/raghamoghlanov/batonix.git
+cd batonix
+npm ci
+npm run build
+npm install -g .
 ```
 
-In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]pprove [e]dit [r]eject [q]uit`.
+</details>
 
-## Pipeline
+## Quick start
 
-| Stage | Role | Output | Gate after it |
-|---|---|---|---|
-| 1 | Business Analyst | `docs/01-prd.md` | `prd` (on) |
-| 2 | Designer | `docs/02-ux-spec.md` | |
-| 3 | Data Analyst | `docs/03-data-model.md` | |
-| 4 | Architect | `docs/04-architecture.md` | `arch` (on): reviews stages 2–4 |
-| 5 | Tech Lead | `docs/tasks/T-NNN.md` with dependencies | `tasks` (off) |
-| 6 | Task loop, per task in its own worktree: QA → Developer → Reviewer (another model) → merge | tests, code, `docs/reports/review-T-NNN.md` | |
+1. Write your idea in a markdown file. A few paragraphs are enough: the problem, what the
+   product should do and who it is for. See [`examples/mockidea.md`](examples/mockidea.md).
 
-The product's `talos.yaml` (created by the setup task) names its `install`, `check` and
-`test` commands; Talos runs them itself to decide whether a task is done.
+2. Run the pipeline:
 
-Gates are switched on and off in `pipelines/default.yaml`. The `budget` there pauses the pipeline before a stage once a subscription limit window (5-hour, 7-day) is used past a share; every agent run's tokens, API-equivalent cost and limits go to `.talos/usage.jsonl` (`talos cost`).
+   ```bash
+   batonix run ./idea.md --name plant-reminder
+   ```
 
-## How it works
+   This creates a product repo in `~/batonix-workspace/plant-reminder` and starts the
+   first role.
 
-Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+3. At each gate, read the document it produced and answer the prompt:
+   `[a]pprove [e]dit [r]eject [q]uit`. If you quit, decide later:
 
-| Where | What |
+   ```bash
+   batonix approve plant-reminder
+   batonix reject plant-reminder -m "Drop the social features, keep it single-user"
+   ```
+
+4. If anything stops the run (a rate limit, an expired login, a crash, Ctrl-C), continue
+   with:
+
+   ```bash
+   batonix resume plant-reminder
+   ```
+
+## Commands
+
+| Command | What it does |
 |---|---|
-| `roles/<id>.md` | role: frontmatter (provider, model, tools, inputs/outputs, template) + agent instructions |
-| `templates/` | artifact templates (`prd`, `ux-spec`, `data-model`, `architecture`, `task`, `review`) and shared agent rules (`AGENTS.md`) |
-| `pipelines/default.yaml` | workspace folder, limits, gates, subscription budget, per-role provider/model overrides |
-| `src/orchestrator/graph/graph.ts` | stage order (the LangGraph graph) |
-| `src/orchestrator/nodes/` | `stage-runner.ts` (runs the agent, validation, retries, resume), document and task stages, task loop, gates, pause |
-| `src/adapters/` | the common `AgentAdapter` interface and `claude.ts` |
+| `batonix run <idea.md> [-n name] [-w dir]` | Create a product repo from an idea and run the pipeline |
+| `batonix resume [project]` | Continue after a crash, rate limit, login or block |
+| `batonix approve [project]` | Approve the current gate |
+| `batonix reject [project] -m "…"` | Send the gate's result back for rework |
+| `batonix abort [project]` | Stop a blocked or paused pipeline |
+| `batonix status [project]` | Where the pipeline is now: stages, gates, tasks, usage |
+| `batonix list` | All projects in the workspace and where each one stands |
+| `batonix logs <stage> [project]` | What the agent did in a stage (`architect`, `T-003/developer`, …) |
+| `batonix cost [project]` | Tokens, API-equivalent cost and limit usage by stage, task and model |
+| `batonix doctor` | Check that the agent CLIs are installed and no API keys are set |
 
-Product repo: `docs/` (artifacts), `AGENTS.md` (+ `CLAUDE.md` → symlink), `.talos/`
-(`checkpoints.db` is the graph state, `journal.json` holds agent sessions for resume, `runs/` holds logs).
+`[project]` is a name in the workspace or a path. You can leave it out when you are inside
+the project folder or when the workspace has only one project.
 
-**Two-level resume:** the graph continues from its last checkpoint; an interrupted stage
-continues the same agent session (`claude --resume`), and if that session is gone it resets git
-to the commit before the stage and starts over.
+## Configuration
 
-## Adding a provider (Codex, Gemini)
+The default settings are in [`pipelines/default.yaml`](pipelines/default.yaml):
 
-1. Install the CLI and log in with your subscription.
-2. Write `src/adapters/<id>.ts` following `claude.ts`.
-3. Register it in `src/adapters/registry.ts`.
-4. Set `provider: <id>` on roles (in `roles/*.md` or `pipelines/default.yaml`).
+- `workspace`: where product repos are created (default `~/batonix-workspace`)
+- `gates`: which gates stop for a human (`prd` and `arch` on, `tasks` off)
+- `budget`: pause before a new stage once the 5-hour or 7-day subscription window is used
+  past this share (default 90% and 80%)
+- `defaults`: attempts, timeouts, review rounds, and an optional cap on the number of tasks
+- `roles`: per-role overrides of provider and model
+
+To use your own settings, copy that file, edit it, and point Batonix to it:
+
+```bash
+export BATONIX_PIPELINE=~/my-pipeline.yaml
+export BATONIX_WORKSPACE=~/projects/batonix   # optional, overrides `workspace`
+```
+
+Each product repo gets a `batonix.yaml` (written by its first task) that names its
+`install`, `check` and `test` commands, and an `AGENTS.md` with the rules for every agent.
+Batonix keeps its own state in the product's `.batonix/` folder: graph checkpoints, agent
+sessions for resume, raw agent logs and the usage ledger.
+
+## A word on cost
+
+A full run on a real idea uses a lot of your subscription: many agent sessions, and the
+task loop runs once per task. Before you start:
+
+- keep the gates on, so you can stop early if the PRD or the architecture goes the wrong
+  way;
+- watch `batonix status` and `batonix cost`;
+- lower `budget` if you need part of your limits for other work;
+- try [`pipelines/smoke.yaml`](pipelines/smoke.yaml) first: every role on the cheapest
+  model, no gates, at most two tasks.
+
+## Roadmap
+
+Next up are the security stage (scanners and a Security role), a final merge gate, pull
+requests through `gh`, and adapters for Codex CLI and Gemini CLI. The full list is in
+[ROADMAP.md](ROADMAP.md).
 
 ## Development
 
 ```bash
-npm run check   # biome check --write + tsc
-npm test        # vitest
+npm ci
+npm run check    # Biome + TypeScript
+npm test         # vitest, including end-to-end runs with a fake agent
+npm run batonix -- --help   # run the CLI from source, no build needed
 ```
 
-`npm test` includes end-to-end runs of the whole pipeline with a fake agent
-(`tests/fake-agent/fake-claude.ts` in place of `claude`): no subscription is used.
-
-To watch the whole flow yourself without spending the subscription:
+`npm test` runs the whole pipeline end to end with a fake `claude`
+([`tests/fake-agent/fake-claude.ts`](tests/fake-agent/fake-claude.ts)), so it uses no
+subscription. To watch a full run yourself without spending your subscription:
 
 ```bash
-npm run fake                                         # new project from examples/mockidea.md
-npm run fake -- approve fake-134501                  # any talos command, with the fake agent
-FAKE_CLAUDE_SCENARIO=review-changes npm run fake     # with a misbehaviour
+npm run fake                                       # a new project from examples/mockidea.md
+npm run fake -- approve fake-134501                # any batonix command, with the fake agent
+FAKE_CLAUDE_SCENARIO=review-changes npm run fake   # with a misbehaving agent
 ```
 
-Fake projects go to `$TMPDIR/talos-fake-ws` (or `$TALOS_WORKSPACE`). Keep using
-`npm run fake -- …` for them: plain `talos` would run the real `claude`.
-
-To check the real agents end to end as cheaply as possible (a one-endpoint idea, every role
-on `haiku`, no gates, at most two tasks; it does use the subscription):
+To check the real agents end to end as cheaply as possible (this does use your
+subscription):
 
 ```bash
-npm run smoke                          # new project from examples/smoke-idea.md
-npm run smoke -- resume smoke-134501   # any talos command, with the smoke settings
+npm run smoke
 ```
+
+### Adding a provider
+
+1. Install the agent CLI and log in with your subscription.
+2. Write `src/adapters/<id>.ts`, following `claude.ts`.
+3. Register it in `src/adapters/registry.ts`.
+4. Set `provider: <id>` on roles, in `roles/*.md` or in the pipeline yaml.
+
+Rules for anyone (human or agent) changing the code are in [AGENTS.md](AGENTS.md).
+
+## License
+
+[MIT](LICENSE)

@@ -38,7 +38,7 @@ developer agents can implement one by one, each in its own branch, with tests.
   feature (data, logic and screen) that a test can prove, rather than one layer of it.
 - Each task is one coherent change a developer can finish and test in one sitting.
 - T-001 (type `setup`) sets up the project skeleton from the architecture's repository
-  layout and tech stack, including the test runner, Biome and the file `talos.yaml`
+  layout and tech stack, including the test runner, Biome and the file `batonix.yaml`
   with the shell commands `install`, `check` and `test`. Every later task depends on it.
 - Use type `feature` for tasks with acceptance criteria a test can prove: QA writes
   failing tests for them first. Use `setup` and `chore` only for work with nothing to test.

@@ -8,18 +8,18 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
-import { TALOS_ROOT, workspaceDir } from "../config.ts";
-import { TalosError } from "../orchestrator/errors.ts";
+import { BATONIX_ROOT, workspaceDir } from "../config.ts";
+import { BatonixError } from "../orchestrator/errors.ts";
 import { commitAll, git } from "./git.ts";
 
 /**
- * A product repo: one per idea, created by Talos. Agents work here;
- * all artifacts (docs/, src/, tests/) and Talos's own state (.talos/) live here.
+ * A product repo: one per idea, created by Batonix. Agents work here;
+ * all artifacts (docs/, src/, tests/) and Batonix's own state (.batonix/) live here.
  */
 export interface Project {
   slug: string;
   dir: string;
-  talosDir: string;
+  batonixDir: string;
   dbPath: string;
   threadId: string;
 }
@@ -27,9 +27,9 @@ export interface Project {
 export function projectAt(dir: string): Project {
   const abs = resolve(dir);
   const slug = basename(abs);
-  const talosDir = join(abs, ".talos");
+  const batonixDir = join(abs, ".batonix");
 
-  return { slug, dir: abs, talosDir, dbPath: join(talosDir, "checkpoints.db"), threadId: slug };
+  return { slug, dir: abs, batonixDir, dbPath: join(batonixDir, "checkpoints.db"), threadId: slug };
 }
 
 /** Accepts a path, a slug inside the workspace, or nothing (current directory). */
@@ -40,7 +40,7 @@ export function resolveProject(arg?: string): Project {
 
   if (dir) return projectAt(dir);
 
-  throw new TalosError(
+  throw new BatonixError(
     "Fatal",
     `project "${arg}" not found (neither a path nor a name in ${workspaceDir()})`,
   );
@@ -53,11 +53,11 @@ function projectInCurrentDirOrOnlyOne(): Project {
 
   if (projects.length === 1 && projects[0]) return projectAt(projects[0]);
 
-  throw new TalosError(
+  throw new BatonixError(
     "Fatal",
     projects.length
       ? `specify a project: ${projects.map((p) => basename(p)).join(", ")}`
-      : "project not found: run `talos run <idea.md>`",
+      : "project not found: run `batonix run <idea.md>`",
   );
 }
 
@@ -77,7 +77,7 @@ export function listProjects(): Project[] {
 }
 
 function isProjectDir(dir: string): boolean {
-  return existsSync(join(dir, ".talos"));
+  return existsSync(join(dir, ".batonix"));
 }
 
 export function slugify(name: string): string {
@@ -96,7 +96,7 @@ export function initProject(
 ): Project {
   const idea = resolve(ideaPath);
 
-  if (!existsSync(idea)) throw new TalosError("Fatal", `idea file not found: ${idea}`);
+  if (!existsSync(idea)) throw new BatonixError("Fatal", `idea file not found: ${idea}`);
 
   const slug = slugify(opts.name ?? basename(idea, extname(idea)));
   const project = projectAt(join(workspaceDir(opts.workspace), slug));
@@ -106,9 +106,9 @@ export function initProject(
   writeIdeaAndRules(project, idea);
   copyArtifactTemplates(project);
 
-  commitAll(project.dir, "talos: idea and project rules", {
-    name: "talos",
-    email: "talos@talos.local",
+  commitAll(project.dir, "batonix: idea and project rules", {
+    name: "batonix",
+    email: "batonix@batonix.local",
   });
 
   return project;
@@ -117,16 +117,16 @@ export function initProject(
 function assertNoProjectYet(project: Project): void {
   if (!isProjectDir(project.dir)) return;
 
-  throw new TalosError(
+  throw new BatonixError(
     "Fatal",
-    `project ${project.dir} already exists. Continue: talos resume ${project.slug}. New one: --name <another-name>`,
+    `project ${project.dir} already exists. Continue: batonix resume ${project.slug}. New one: --name <another-name>`,
   );
 }
 
 function createFolders(project: Project): void {
   mkdirSync(join(project.dir, "docs"), { recursive: true });
-  mkdirSync(join(project.talosDir, "runs"), { recursive: true });
-  mkdirSync(join(project.talosDir, "templates"), { recursive: true });
+  mkdirSync(join(project.batonixDir, "runs"), { recursive: true });
+  mkdirSync(join(project.batonixDir, "templates"), { recursive: true });
 
   if (!existsSync(join(project.dir, ".git"))) git(project.dir, ["init", "-q", "-b", "main"]);
 }
@@ -134,16 +134,19 @@ function createFolders(project: Project): void {
 /** Layer 1: shared rules every agent reads automatically (CLAUDE.md links to AGENTS.md). */
 function writeIdeaAndRules(project: Project, idea: string): void {
   writeFileSync(join(project.dir, "docs", "00-idea.md"), readFileSync(idea, "utf8"));
-  copyFileSync(join(TALOS_ROOT, "templates", "AGENTS.md"), join(project.dir, "AGENTS.md"));
+  copyFileSync(join(BATONIX_ROOT, "templates", "AGENTS.md"), join(project.dir, "AGENTS.md"));
   symlinkSync("AGENTS.md", join(project.dir, "CLAUDE.md"));
-  writeFileSync(join(project.dir, ".gitignore"), ".talos/\nnode_modules/\n.DS_Store\n");
+  writeFileSync(join(project.dir, ".gitignore"), ".batonix/\nnode_modules/\n.DS_Store\n");
 }
 
 /** Layer 3: artifact templates, readable by agents but kept out of the product history. */
 function copyArtifactTemplates(project: Project): void {
-  const templates = readdirSync(join(TALOS_ROOT, "templates")).filter((f) => f !== "AGENTS.md");
+  const templates = readdirSync(join(BATONIX_ROOT, "templates")).filter((f) => f !== "AGENTS.md");
 
   for (const file of templates) {
-    copyFileSync(join(TALOS_ROOT, "templates", file), join(project.talosDir, "templates", file));
+    copyFileSync(
+      join(BATONIX_ROOT, "templates", file),
+      join(project.batonixDir, "templates", file),
+    );
   }
 }

@@ -3,7 +3,7 @@ import { gateEnabled } from "../../config.ts";
 import { commitAll } from "../../workspace/git.ts";
 import { projectAt } from "../../workspace/project.ts";
 import type { NextNode } from "../graph/graph.ts";
-import type { GateAnswer, GatePayload, TalosStateT, TalosUpdate } from "../graph/state.ts";
+import type { BatonixStateT, BatonixUpdate, GateAnswer, GatePayload } from "../graph/state.ts";
 import type { RoleId } from "../roles/role-ids.ts";
 
 export interface Gate {
@@ -14,9 +14,9 @@ export interface Gate {
   nextNodeOnApprove: NextNode;
 }
 
-/** Human-in-the-loop checkpoint: the graph stops until `talos approve|reject`. */
+/** Human-in-the-loop checkpoint: the graph stops until `batonix approve|reject`. */
 export function makeGateNode(gate: Gate) {
-  return (state: TalosStateT): TalosUpdate => {
+  return (state: BatonixStateT): BatonixUpdate => {
     if (!gateEnabled(gate.id)) return autoApprove(gate);
 
     // On resume LangGraph runs this node again and interrupt() returns the answer.
@@ -35,18 +35,18 @@ function gatePayload(gate: Gate): GatePayload {
 }
 
 /** The human may have edited the documents while the graph was waiting. */
-function commitCustomerEdits(state: TalosStateT, gate: Gate): void {
+function commitCustomerEdits(state: BatonixStateT, gate: Gate): void {
   commitAll(projectAt(state.projectDir).dir, `gate(${gate.id}): customer edits`);
 }
 
-function autoApprove(gate: Gate): TalosUpdate {
+function autoApprove(gate: Gate): BatonixUpdate {
   return {
     gates: { [gate.id]: { decision: "approved", auto: true, at: now() } },
     next: gate.nextNodeOnApprove,
   };
 }
 
-function approve(gate: Gate): TalosUpdate {
+function approve(gate: Gate): BatonixUpdate {
   return {
     gates: { [gate.id]: { decision: "approved", at: now() } },
     next: gate.nextNodeOnApprove,
@@ -54,7 +54,7 @@ function approve(gate: Gate): TalosUpdate {
 }
 
 /** The comment reaches the stage's next run as feedback. */
-function reject(gate: Gate, comment: string | undefined): TalosUpdate {
+function reject(gate: Gate, comment: string | undefined): BatonixUpdate {
   const feedback = comment?.trim() || "The customer rejected the result without a comment.";
 
   return {

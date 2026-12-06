@@ -1,4 +1,4 @@
-# How Talos works (state: step 3.5)
+# How Batonix works (state: step 3.5)
 
 This document describes how the code works **today**:
 
@@ -26,7 +26,7 @@ Contents:
 7. [cli.ts: commands](#7-clits-commands)
 8. [Adapters: how an agent is launched](#8-adapters-how-an-agent-is-launched)
 9. [workspace/: product repo, git, journal](#9-workspace-product-repo-git-journal)
-10. [End-to-end: `talos run`](#10-end-to-end-talos-run)
+10. [End-to-end: `batonix run`](#10-end-to-end-batonix-run)
 11. [Failures and resume](#11-failures-and-resume)
 12. [What is on disk](#12-what-is-on-disk)
 13. [How to add a new stage](#13-how-to-add-a-new-stage)
@@ -39,19 +39,19 @@ Contents:
 
 There are **two repositories**:
 
-- **The Talos repo** (this one). It holds the orchestrator code, the role descriptions
+- **The Batonix repo** (this one). It holds the orchestrator code, the role descriptions
   (`roles/`), the document templates (`templates/`) and the settings
-  (`pipelines/default.yaml`; `TALOS_PIPELINE` points at another file, such as
+  (`pipelines/default.yaml`; `BATONIX_PIPELINE` points at another file, such as
   `pipelines/smoke.yaml`).
-- **A product repo**. Created by `talos run` in `~/Home/github/talos-workspace/<name>`, one per idea.
-  Agents write documents and code there, and Talos keeps its own state in the
-  `.talos/` folder.
+- **A product repo**. Created by `batonix run` in `~/batonix-workspace/<name>`, one per idea.
+  Agents write documents and code there, and Batonix keeps its own state in the
+  `.batonix/` folder.
 
 Layers, top to bottom:
 
 ```
  You in a terminal
-      │  talos run / approve / reject / resume / status …
+      │  batonix run / approve / reject / resume / status …
       ▼
  src/cli.ts ─────────────── parses the command, finds the project
       │
@@ -81,9 +81,9 @@ three things do not mix.
 
 | File | Responsible for |
 |---|---|
-| `src/cli.ts` | Entry point of the `talos` command. Defines the commands (commander) and calls `runner.ts`. |
+| `src/cli.ts` | Entry point of the `batonix` command. Defines the commands (commander) and calls `runner.ts`. |
 | `src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
-| `src/config.ts` | Reads `pipelines/default.yaml` (or `$TALOS_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, per-role overrides, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml. |
+| `src/config.ts` | `BATONIX_ROOT` (the package root, where `roles/`, `templates/`, `pipelines/` live) and `batonixVersion()` (from `package.json`). Reads `pipelines/default.yaml` (or `$BATONIX_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, per-role overrides, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml. |
 | `src/orchestrator/graph/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
 | `src/orchestrator/graph/graph.ts` | The graph itself: nodes, transitions, SQLite. |
 | `src/orchestrator/nodes/stage-runner.ts` | Runs one stage through its agent: retries, validation, resume, pauses. The most important file. |
@@ -100,10 +100,10 @@ three things do not mix.
 | `src/orchestrator/artifacts/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
 | `src/orchestrator/artifacts/review.ts` | Reads the reviewer's report: the verdict in its frontmatter and the blocking findings. |
 | `src/orchestrator/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
-| `src/orchestrator/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `TalosError`. |
+| `src/orchestrator/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `BatonixError`. |
 | `src/orchestrator/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻ Σ). |
 | `src/orchestrator/budget.ts` | The subscription budget: which limit window is used past its threshold. |
-| `src/orchestrator/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `talos cost`. |
+| `src/orchestrator/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `batonix cost`. |
 | `src/adapters/types.ts` | The shared `AgentAdapter` interface every provider implements. |
 | `src/adapters/claude.ts` | The Claude Code implementation. |
 | `src/adapters/registry.ts` | Map of "provider id → adapter". |
@@ -111,9 +111,22 @@ three things do not mix.
 | `src/workspace/project.ts` | Creating and finding product repos. |
 | `src/workspace/git.ts` | git wrappers: commit, reset, HEAD, branches, changed files. |
 | `src/workspace/worktree.ts` | A git worktree and branch per task; merging the branch back. |
-| `src/workspace/product-commands.ts` | Reads the product's `talos.yaml` (install / check / test commands) and runs them. |
-| `src/workspace/journal.ts` | Stage journal (`.talos/journal.json`) for resuming in the middle of a stage. |
-| `src/workspace/usage.ts` | Usage ledger (`.talos/usage.jsonl`): one line per agent run, and the totals. |
+| `src/workspace/product-commands.ts` | Reads the product's `batonix.yaml` (install / check / test commands) and runs them. |
+| `src/workspace/journal.ts` | Stage journal (`.batonix/journal.json`) for resuming in the middle of a stage. |
+| `src/workspace/usage.ts` | Usage ledger (`.batonix/usage.jsonl`): one line per agent run, and the totals. |
+
+Outside `src/`:
+
+| File | Responsible for |
+|---|---|
+| `tsconfig.json` | Type checking of `src/` and `tests/` (`noEmit`). |
+| `tsconfig.build.json` | The build for the npm package: compiles `src/*.ts` into `dist/*.js` and rewrites `./x.ts` imports to `./x.js`. Node refuses to run `.ts` files from `node_modules`, so an installed `batonix` must run JavaScript. |
+| `package.json` | `bin` points to `dist/cli.js`; `files` lists what goes into the package (`dist`, `roles`, `templates`, `pipelines`, `examples`); `prepack` runs the build. |
+| `.github/workflows/ci.yml` | CI on every push and pull request: lint, type check, tests, build, `npm pack --dry-run`. |
+
+`dist/` sits next to `src/`, so `BATONIX_ROOT` (one folder up from the running file) is the
+package root in both cases. In the repo `npm run batonix` and the scripts run `src/cli.ts`
+directly; only the installed package runs `dist/`.
 
 Who imports whom (arrow = "uses"):
 
@@ -177,7 +190,7 @@ The object the graph carries from node to node. Defined with `Annotation.Root`:
 
 ```ts
 // state.ts
-export const TalosState = Annotation.Root({
+export const BatonixState = Annotation.Root({
   projectDir: Annotation<string>,
   stages:   Annotation<Record<string, StageStatus>>({ reducer: merge, default: () => ({}) }),
   gates:    Annotation<Record<string, GateRecord>>({ reducer: merge, default: () => ({}) }),
@@ -222,13 +235,13 @@ Says which node runs next:
 ### Compile, checkpointer, thread_id
 
 ```ts
-const graph = new StateGraph(TalosState).addNode(...).addEdge(...).compile({ checkpointer });
+const graph = new StateGraph(BatonixState).addNode(...).addEdge(...).compile({ checkpointer });
 await graph.invoke(input, { configurable: { thread_id: "habit-tracker" } });
 ```
 
 - `compile()` turns the description into a runnable graph.
 - The **checkpointer** is where the state is saved after each step. Ours is `SqliteSaver`,
-  file `<product repo>/.talos/checkpoints.db`.
+  file `<product repo>/.batonix/checkpoints.db`.
 - **thread_id** is the name of a run. One project = one thread (`thread_id` = project name).
   LangGraph uses it to find the saved state.
 
@@ -261,7 +274,7 @@ things that are safe to repeat (in our case, building the `payload`).
 
 `graph.getState(config)` returns a snapshot: the state values, the list of nodes still to run
 (`snapshot.next`) and pending interrupts (`snapshot.tasks[].interrupts`). Used by
-`talos status`, `approve` and `resume`.
+`batonix status`, `approve` and `resume`.
 
 ---
 
@@ -377,7 +390,7 @@ Opens this project's SQLite database, compiles the graph and returns a `config` 
 
 ### graph/state.ts
 
-Besides `TalosState` (see section 3), this file has the types for stops:
+Besides `BatonixState` (see section 3), this file has the types for stops:
 
 - `PauseInfo`: why a stage stopped. `kind` = `rate_limit` | `auth` | `blocked`, which stage
   node to return to, its journal key when that differs (`T-003/developer`), a message, when
@@ -393,7 +406,7 @@ State fields:
 
 | Field | Holds |
 |---|---|
-| `projectDir` | Path to the product repo. Set once by `talos run`. |
+| `projectDir` | Path to the product repo. Set once by `batonix run`. |
 | `stages` | Status of each stage: `done` / `paused` / `blocked`. |
 | `gates` | Gate decisions: `approved` / `rejected`, comment, time. |
 | `feedback` | A comment for the next run of a role (a gate rejection, review findings for the developer). |
@@ -459,11 +472,11 @@ The steps, in the order the file defines them:
 |---|---|
 | `pauseIfOverBudget` | Before anything else: if the last limit windows in the usage ledger are past the `budget` thresholds and have not reset yet, the stage returns a `rate_limit` pause (see section 15). |
 | `startOrContinueRun` | A journal entry with `status: "running"` means the last run never finished: `continueRun` keeps the **same agent session** in mode `interrupted` or `quality`. A finished entry plus feedback for the role (a gate rejection, review findings) → `reviseRun` continues **the same session** in mode `revision`, so the agent keeps its context. Otherwise `startRun`: new `sessionId`, `headBefore` = current HEAD of `cwd`, attempt 1, mode `fresh`. |
-| `runAgentOnce` | Shows the live line (`progress.agentStarted` / `agentStopped`) around `readAgentRun`, which builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: every event → printed, `session` → `markSessionStarted`, `done` / `error` → remembered. Then `recordUsage` appends the run's usage (from `done` / `error`) to `.talos/usage.jsonl`. |
+| `runAgentOnce` | Shows the live line (`progress.agentStarted` / `agentStopped`) around `readAgentRun`, which builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: every event → printed, `session` → `markSessionStarted`, `done` / `error` → remembered. Then `recordUsage` appends the run's usage (from `done` / `error`) to `.batonix/usage.jsonl`. |
 | `promptFor` | A new session gets `taskPrompt` (full task); a resumed one gets `revisionPrompt`, `qualityPrompt` or `interruptedPrompt`. |
 | `reactToError` | A flat list of reactions, see below. Returns `stop(update)` or `retry(run)`. |
 | `retryWithProblems` | Attempt + 1, mode `quality`, the problems go into the next prompt. |
-| `completeStage` | git commit in `cwd` as `talos/<role>`, journal `done`, the `✔` and `Σ` lines, then merges in what `finish` returned. |
+| `completeStage` | git commit in `cwd` as `batonix/<role>`, journal `done`, the `✔` and `Σ` lines, then merges in what `finish` returned. |
 
 `reactToError`:
 
@@ -497,7 +510,7 @@ outside the worktree.
 | Role | Told | `validate` | `finish` |
 |---|---|---|---|
 | QA | the task file and the architecture (its test conventions); "write only tests, they must fail" | some file changed; `install` succeeds; `test` **fails** | stores the changed files as `currentTask.testFiles` → `developer` |
-| Developer | the task file and design docs; the protected test files; in a setup task: create `talos.yaml` | no change to `testFiles`; `install`, `check`, `test` all succeed | → `reviewer` |
+| Developer | the task file and design docs; the protected test files; in a setup task: create `batonix.yaml` | no change to `testFiles`; `install`, `check`, `test` all succeed | → `reviewer` |
 | Reviewer | the task file, architecture; "run `git diff <base>...HEAD`"; the review round | the report matches `review.md`, has a valid verdict, and no other file changed | `approve` → `merge_task`; `changes` → findings into `feedback.developer`, `reviewRounds + 1` → `developer`, or a `blocked` pause on the developer after `review_rounds` rounds |
 
 The orchestrator runs the product's commands itself (`product-commands.ts`): the agent may
@@ -580,7 +593,7 @@ An agent gets its instructions from **four layers**:
 |---|---|---|
 | 1. Shared project rules | `AGENTS.md` in the product repo (`CLAUDE.md` links to it) | Claude Code reads `CLAUDE.md` by itself |
 | 2. Role | `roles/<id>.md` | `--append-system-prompt` |
-| 3. Document template | `.talos/templates/<template>.md` | the task names it by absolute path |
+| 3. Document template | `.batonix/templates/<template>.md` | the task names it by absolute path |
 | 4. Task for this run | `prompts.ts` | `-p "<text>"` |
 
 `prompts.ts` is layer 4:
@@ -675,7 +688,7 @@ classes, so the graph treats every provider the same way:
 validation is handled directly in the node's loop, and exhausted attempts become
 `pause(blocked)`.
 
-`TalosError` is the exception class with the fields `kind`, `resetsAt`, `hint`, `code`.
+`BatonixError` is the exception class with the fields `kind`, `resetsAt`, `hint`, `code`.
 `formatResetTime()` turns the limit's unix reset time into `HH:MM`, with the date in front
 when the reset is more than a day away (the weekly window).
 
@@ -744,7 +757,7 @@ while (next !== undefined) {
 ```
 
 - `runGraph` opens the graph, calls `graph.invoke(input)` and closes it. On an exception it
-  prints the error and "State saved. After fixing: talos resume".
+  prints the error and "State saved. After fixing: batonix resume".
 - `inputAfterStop` calls `inspect()`. No interrupt → the graph reached the end ("Pipeline
   finished"). An interrupt → `handleInterrupt()`; no answer (non-interactive mode or `[q]uit`)
   means exit with the graph waiting in SQLite, an answer becomes
@@ -754,11 +767,11 @@ while (next !== undefined) {
 
 - **Gate** in a terminal: `[a]pprove [e]dit [r]eject [q]uit`. `e` opens the document in
   `$VISUAL` / `$EDITOR` / `vi`. When stdin is not a terminal (script, CI) it prints the
-  `talos approve` / `talos reject` commands and exits.
-- **Pause** `rate_limit` / `auth` (`askToWait`): under `talos resume`
+  `batonix approve` / `batonix reject` commands and exits.
+- **Pause** `rate_limit` / `auth` (`askToWait`): under `batonix resume`
   (`autoContinue: true`) it answers `continue` right away; otherwise it prints what to do
   (wait until the reset time, or log in) and exits.
-- **Pause** `blocked` (`askBlocked`): under `talos resume` it answers `retry` (fresh
+- **Pause** `blocked` (`askBlocked`): under `batonix resume` it answers `retry` (fresh
   attempts); in a terminal it asks `[r]etry [a]bort [q]uit`.
 
 Terminal questions go through `withTerminal` (opens and always closes readline) and `askKey`.
@@ -767,24 +780,25 @@ Terminal questions go through `withTerminal` (opens and always closes readline) 
 
 ## 7. cli.ts: commands
 
-`cli.ts` is the entry point of the `talos` command
-(`package.json` → `"bin": { "talos": "src/cli.ts" }`). The top of the file is a table of
+`cli.ts` is the entry point of the `batonix` command
+(`package.json` → `"bin": { "batonix": "dist/cli.js" }`, the built copy of `src/cli.ts`;
+`--version` prints `batonixVersion()`). The top of the file is a table of
 commands (`commander`); each command points to a named handler function defined further down
 (`runIdea`, `resumeProject`, `decideGate`, `abortPipeline`, `showStatus`, `showLogs`,
 `showCost`, `listAllProjects`, `checkSetup`).
 
 | Command | What it calls |
 |---|---|
-| `talos run <idea.md> [-n name] [-w folder]` | `initProject()` creates the product repo → `drive(project, { projectDir })`, a new graph run. |
-| `talos status [project]` | `inspect()` + the journal. Prints the stages (task stages as `T-003/developer`), gate decisions, how many tasks are merged and the current one, the project's usage line (`used $… · 5h …%`), and where the graph is waiting. |
-| `talos approve [project]` | Checks the graph is stopped at a gate → `drive(project, Command({ resume: { decision: "approve" } }))`. |
-| `talos reject [project] -m "…"` | The same with `decision: "reject"` and the comment. |
-| `talos resume [project]` | Looks at `inspect()` and picks a case (see below). |
-| `talos abort [project]` | Only for a pause or block: `Command({ resume: { action: "abort" } })`. |
-| `talos logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.talos/runs/<stage>.jsonl` (Claude's raw output) and prints the tool calls and text. |
-| `talos cost [project]` | Reads `.talos/usage.jsonl` and prints `costReport()`: tables by stage, by task and by model (runs, turns, input, cache read / write, output, API $), the total and the last limit windows seen. |
-| `talos list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
-| `talos doctor` | Calls `doctor()` on every adapter: CLI installed, no API key set. |
+| `batonix run <idea.md> [-n name] [-w folder]` | `initProject()` creates the product repo → `drive(project, { projectDir })`, a new graph run. |
+| `batonix status [project]` | `inspect()` + the journal. Prints the stages (task stages as `T-003/developer`), gate decisions, how many tasks are merged and the current one, the project's usage line (`used $… · 5h …%`), and where the graph is waiting. |
+| `batonix approve [project]` | Checks the graph is stopped at a gate → `drive(project, Command({ resume: { decision: "approve" } }))`. |
+| `batonix reject [project] -m "…"` | The same with `decision: "reject"` and the comment. |
+| `batonix resume [project]` | Looks at `inspect()` and picks a case (see below). |
+| `batonix abort [project]` | Only for a pause or block: `Command({ resume: { action: "abort" } })`. |
+| `batonix logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.batonix/runs/<stage>.jsonl` (Claude's raw output) and prints the tool calls and text. |
+| `batonix cost [project]` | Reads `.batonix/usage.jsonl` and prints `costReport()`: tables by stage, by task and by model (runs, turns, input, cache read / write, output, API $), the total and the last limit windows seen. |
+| `batonix list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
+| `batonix doctor` | Calls `doctor()` on every adapter: CLI installed, no API key set. |
 
 `resume` handles four cases:
 
@@ -806,7 +820,7 @@ console.log("Pipeline already finished.");
 `[project]` is always optional: `resolveProject()` looks for it as a path, as a name in the
 workspace and in the current folder; if the workspace has a single project, it takes that one.
 
-`TalosError`s are caught at the end of the file and printed as `✘ message` with exit code 1.
+`BatonixError`s are caught at the end of the file and printed as `✘ message` with exit code 1.
 
 ---
 
@@ -831,7 +845,7 @@ events and does not know which CLI is underneath. `rate_limit` carries the limit
 (`five_hour`, `seven_day`: share used and reset time); `done` and `error` carry the run's
 `usage` (`AgentUsage`: tokens and API-equivalent `$` per model, turns, time, the last limit
 windows), **for this run only**, not for the whole session it continued. `readableDirs` become `--add-dir <dir>` for
-Claude: a task stage works in a worktree but reads the templates in the product's `.talos/`.
+Claude: a task stage works in a worktree but reads the templates in the product's `.batonix/`.
 
 ### claude.ts: the Claude Code implementation
 
@@ -856,7 +870,7 @@ parsing anything from the output: the id is already in the journal.
 1. Starts `claude` as a child process with an environment without API keys (`childEnv()`),
    and sets up `waitForExit`, `collectStderr` and `killAfter` (the timeout).
 2. `readEvents` reads stdout line by line, appends every line to
-   `.talos/runs/<role>.jsonl`, and yields events from `parseClaudeEvent()`
+   `.batonix/runs/<role>.jsonl`, and yields events from `parseClaudeEvent()`
    (`system/init` → `session`, `tool_use` → `tool`, `rate_limit_event` → `rate_limit`).
    The final `result` line and the last rate-limit event are kept in a `StreamOutcome`.
 3. `finalEvent` turns the outcome into exactly one last event: spawn failure → `Fatal`,
@@ -888,18 +902,18 @@ never allow that.
 
 - `initProject(idea, { name, workspace })` creates the product repo in named steps:
   `assertNoProjectYet`, `createFolders` (+ `git init`), `writeIdeaAndRules`
-  (`docs/00-idea.md`, `AGENTS.md` + the `CLAUDE.md` link, `.gitignore` with `.talos/`),
-  `copyArtifactTemplates` (into `.talos/templates/`), then the first commit.
+  (`docs/00-idea.md`, `AGENTS.md` + the `CLAUDE.md` link, `.gitignore` with `.batonix/`),
+  `copyArtifactTemplates` (into `.batonix/templates/`), then the first commit.
 - `resolveProject(arg)` finds a project from the CLI argument: a path or a name in the
   workspace; without an argument, the current folder or the only project in the workspace.
-- `listProjects()` returns every folder in the workspace that has a `.talos/` folder.
-- `Project` holds the paths: `dir`, `talosDir` (`.talos`), `dbPath` (`checkpoints.db`),
+- `listProjects()` returns every folder in the workspace that has a `.batonix/` folder.
+- `Project` holds the paths: `dir`, `batonixDir` (`.batonix`), `dbPath` (`checkpoints.db`),
   `threadId`.
 
 ### git.ts
 
 - `commitAll(dir, message, author)`: `git add -A` + commit. The author is
-  `talos/<role>`, so `git log` shows which agent did what.
+  `batonix/<role>`, so `git log` shows which agent did what.
 - `headSha()`: the current commit (saved as `headBefore` before a stage).
 - `resetTo(dir, sha)`: `git reset --hard` + `git clean -fd`, rolls back a stage's unfinished
   work.
@@ -921,7 +935,7 @@ never allow that.
 
 ### product-commands.ts
 
-`talos.yaml` in the product root is the contract between Talos and the product:
+`batonix.yaml` in the product root is the contract between Batonix and the product:
 
 ```yaml
 install: npm ci          # optional
@@ -936,9 +950,9 @@ output; `commandProblem` turns a failure into a problem for the agent.
 
 ### journal.ts
 
-The file `.talos/journal.json`, one entry per stage, keyed by the role id or, inside the
+The file `.batonix/journal.json`, one entry per stage, keyed by the role id or, inside the
 task loop, by `T-003/developer`. `stageLogFile(project, key)` gives the stage's raw log,
-`.talos/runs/<key>.jsonl` with `/` turned into `-`:
+`.batonix/runs/<key>.jsonl` with `/` turned into `-`:
 
 ```json
 {
@@ -958,7 +972,7 @@ Why it is needed when LangGraph already has checkpoints: see section 11.
 
 ### usage.ts
 
-The usage ledger `.talos/usage.jsonl`: `appendUsage` writes one `UsageRecord` per agent
+The usage ledger `.batonix/usage.jsonl`: `appendUsage` writes one `UsageRecord` per agent
 run that reported its usage (the stage key, provider, session id, run mode, `ok`, plus the
 `AgentUsage` fields); `readUsage` reads them back. It is append-only, so a crash loses
 nothing. The helpers sum it up: `totalUsage`, `totalsBy(records, groupOf)` (by stage, or by
@@ -967,7 +981,7 @@ limit window). See section 15.
 
 ---
 
-## 10. End-to-end: `talos run`
+## 10. End-to-end: `batonix run`
 
 ```mermaid
 sequenceDiagram
@@ -979,7 +993,7 @@ sequenceDiagram
   participant C as claude.ts → claude -p
   participant Gate as gate_prd node
 
-  You->>CLI: talos run idea.md
+  You->>CLI: batonix run idea.md
   CLI->>CLI: initProject(): git init, docs/00-idea.md, AGENTS.md
   CLI->>R: drive(project, { projectDir })
   R->>G: graph.invoke({ projectDir })
@@ -988,7 +1002,7 @@ sequenceDiagram
   BA->>C: adapter.run(task)
   C-->>BA: events session, tool…, done
   BA->>BA: stage.validate (docs/01-prd.md): ok
-  BA->>BA: git commit (talos/business-analyst)
+  BA->>BA: git commit (batonix/business-analyst)
   BA-->>G: { stages: done, next: "gate_prd" } → checkpoint
   G->>Gate: route() → gate_prd
   Gate->>G: interrupt({ kind: "gate", … }) → checkpoint, stop
@@ -1008,7 +1022,7 @@ sequenceDiagram
 ```
 
 If you pressed `[q]uit` or ran it outside a terminal, the process exits and the graph waits
-at the gate in SQLite. Later `talos approve` / `talos reject -m "…"` / `talos resume`
+at the gate in SQLite. Later `batonix approve` / `batonix reject -m "…"` / `batonix resume`
 continue from there.
 
 ---
@@ -1024,7 +1038,7 @@ Why there are two levels:
   journal **while** it works: which agent session, whether it has been created yet, where git
   was before the stage started.
 
-| What happened | What was saved | `talos resume` does |
+| What happened | What was saved | `batonix resume` does |
 |---|---|---|
 | Process killed in the middle of BA | checkpoint "before BA", journal `running` + `sessionId` | `drive(null)` → the BA node sees `running` → `claude --resume <same id>` with the task "you were interrupted, finish the job" |
 | The CLI does not remember the session | journal | git reset to `headBefore`, new session, task from scratch |
@@ -1037,13 +1051,13 @@ Why there are two levels:
 | Developer's checks keep failing | `await_human` with `blocked`, the command output as problems, the worktree path | fix by hand in the worktree or answer `retry` |
 | Reviewer sent the task back `review_rounds` times | `blocked` pause on the developer with the findings | `retry` → one more developer round with the findings |
 | A limit window past the `budget` threshold | nothing new: the stage pauses before it starts, `rate_limit` pause with the window's reset time | answers `continue` → the stage checks the budget again: still over and not reset → pauses again; after the reset → runs |
-| Merge conflict | `Fatal` from `mergeTaskBranch`, checkpoint before `merge_task` | merge by hand, commit, then `talos resume` reruns `merge_task`, which skips the merged branch |
+| Merge conflict | `Fatal` from `mergeTaskBranch`, checkpoint before `merge_task` | merge by hand, commit, then `batonix resume` reruns `merge_task`, which skips the merged branch |
 
 ---
 
 ## 12. What is on disk
 
-Product repo (`~/Home/github/talos-workspace/<name>/`):
+Product repo (`~/batonix-workspace/<name>/`):
 
 ```
 docs/00-idea.md            the original idea (agents do not change it)
@@ -1053,37 +1067,37 @@ docs/03-data-model.md      the data model from the Data Analyst
 docs/04-architecture.md    the architecture from the Architect (key decisions inline)
 docs/tasks/T-NNN.md        one file per task from the Tech Lead
 docs/reports/review-T-NNN.md   the reviewer's report for each task
-talos.yaml                 the product's install / check / test commands (from T-001)
+batonix.yaml                 the product's install / check / test commands (from T-001)
 src/, tests/, …            the product code, merged task by task
 AGENTS.md                  shared rules for all agents (layer 1)
 CLAUDE.md -> AGENTS.md     so Claude Code reads them automatically
-.gitignore                 ignores .talos/
-.talos/                    Talos state, not in git
+.gitignore                 ignores .batonix/
+.batonix/                    Batonix state, not in git
   checkpoints.db           SQLite: the graph state (LangGraph)
   journal.json             stage journal (resume in the middle of a stage)
-  usage.jsonl              usage ledger: tokens, API $ and limits per agent run (talos cost)
+  usage.jsonl              usage ledger: tokens, API $ and limits per agent run (batonix cost)
   templates/*.md           document templates (layer 3)
-  runs/<stage>.jsonl       Claude's raw output, for talos logs (T-003-developer.jsonl …)
+  runs/<stage>.jsonl       Claude's raw output, for batonix logs (T-003-developer.jsonl …)
 ```
 
 Next to it, `<name>.worktrees/T-NNN/` holds the worktree of the task in progress (removed
 after the merge), and git keeps a `task/T-NNN` branch per task.
 
-There is no central database: every project keeps its own state in its own `.talos/`
-folder. `talos list` finds projects by scanning the workspace for folders that have one.
+There is no central database: every project keeps its own state in its own `.batonix/`
+folder. `batonix list` finds projects by scanning the workspace for folders that have one.
 
 Cleaning up:
 
 | Goal | What to delete |
 |---|---|
-| Remove a project completely | the product repo folder (`~/Home/github/talos-workspace/<name>`) and `<name>.worktrees/` next to it |
-| Run a project's pipeline again from the start, keeping the git history | `.talos/checkpoints.db` and `.talos/journal.json`; the next `talos resume` starts from the first stage |
-| Free space from old agent logs | `.talos/runs/*.jsonl` |
+| Remove a project completely | the product repo folder (`~/batonix-workspace/<name>`) and `<name>.worktrees/` next to it |
+| Run a project's pipeline again from the start, keeping the git history | `.batonix/checkpoints.db` and `.batonix/journal.json`; the next `batonix resume` starts from the first stage |
+| Free space from old agent logs | `.batonix/runs/*.jsonl` |
 
-Talos repo:
+Batonix repo:
 
 ```
-AGENTS.md                  coding rules for agents working on Talos itself
+AGENTS.md                  coding rules for agents working on Batonix itself
 CLAUDE.md, GEMINI.md       symlinks to AGENTS.md
 roles/<id>.md              one role each: frontmatter + instructions (layer 2)
 templates/AGENTS.md        copied into every product repo
@@ -1120,10 +1134,10 @@ not need to change.
 
 ## 14. Testing without a subscription
 
-A real `talos run` spends many agent runs. To test the orchestrator itself, the
+A real `batonix run` spends many agent runs. To test the orchestrator itself, the
 end-to-end tests replace the agent CLI:
 
-- `TALOS_CLAUDE_BIN` tells `ClaudeAdapter` which binary to start. The tests point it at
+- `BATONIX_CLAUDE_BIN` tells `ClaudeAdapter` which binary to start. The tests point it at
   `tests/fake-agent/fake-claude.ts`, an executable script that accepts the same arguments
   as `claude -p`.
 - The fake finds the role from the `# Role: …` line of `--append-system-prompt`, writes a
@@ -1157,28 +1171,28 @@ The test pipeline sets `max_tasks: 2` and a `brief`, the guards a smoke run reli
 `transient_retries: 0`, so a crashing fake fails the test at once
 instead of waiting through the backoff. The whole file runs in a few seconds.
 
-To run the flow by hand with the fake, `npm run fake` calls `tests/fake-agent/talos-fake.sh`.
-It sets `TALOS_CLAUDE_BIN`, a separate workspace (`$TMPDIR/talos-fake-ws` unless
-`TALOS_WORKSPACE` is set) and `FAKE_CLAUDE_STATE` inside it. Without arguments, or with an
+To run the flow by hand with the fake, `npm run fake` calls `tests/fake-agent/batonix-fake.sh`.
+It sets `BATONIX_CLAUDE_BIN`, a separate workspace (`$TMPDIR/batonix-fake-ws` unless
+`BATONIX_WORKSPACE` is set) and `FAKE_CLAUDE_STATE` inside it. Without arguments, or with an
 idea file, it starts a new project `fake-HHMMSS` with fresh scenario markers; any other
-arguments are passed to `talos` with the same environment (`npm run fake -- approve
+arguments are passed to `batonix` with the same environment (`npm run fake -- approve
 fake-134501`). `FAKE_CLAUDE_SCENARIO` works here too.
 
 ### Smoke run: real agents, cheap and small
 
 To see the real agents go through the whole pipeline without spending much,
 `npm run smoke` (`scripts/smoke.sh`) runs `examples/smoke-idea.md` (an HTTP service with one
-endpoint, `GET /greet?name=…`) with `TALOS_PIPELINE=pipelines/smoke.yaml`:
+endpoint, `GET /greet?name=…`) with `BATONIX_PIPELINE=pipelines/smoke.yaml`:
 
 - every role on `haiku` (switch a single role to `sonnet` there if it cannot finish);
 - no gates, `max_attempts: 2`, `transient_retries: 1`, `review_rounds: 1`, short timeouts;
-- its own workspace, `~/Home/github/talos-smoke-ws`;
+- its own workspace, `~/batonix-smoke-ws`;
 - guards against agents growing the idea: the idea itself lists hard limits; `brief` repeats
   "smallest thing, nothing more" in every stage's prompt (the Architect and Tech Lead never
   read the idea); `max_tasks: 2` makes more tasks a validation failure.
 
-After the run the script prints `talos status` and `talos cost` and exits non-zero if
-the pipeline did not finish. Other arguments go to `talos` with the same settings
+After the run the script prints `batonix status` and `batonix cost` and exits non-zero if
+the pipeline did not finish. Other arguments go to `batonix` with the same settings
 (`npm run smoke -- resume smoke-134501`). It spends the subscription, so the tests never
 run it; `tests/roles.test.ts` only checks that `pipelines/smoke.yaml` is valid.
 
@@ -1197,7 +1211,7 @@ same work would cost at API prices, a measure of its size. The real budget is th
 windows: the share of the 5-hour and the 7-day window used.
 
 **The ledger.** `recordUsage` in the stage runner appends one line per agent run to
-`.talos/usage.jsonl`:
+`.batonix/usage.jsonl`:
 
 ```json
 {"at":"2026-12-06T10:00:00.000Z","stage":"T-001/qa","provider":"claude","sessionId":"32370f1f-…",
@@ -1211,8 +1225,8 @@ Failed runs that still reported usage (a rate limit, a crash after the result) a
 with `ok: false`. A run that died before its `result` line has no usage and no line.
 
 **Where it is shown.** `Σ` under each stage's `✔` (all runs of that stage), `Σ` after
-"Pipeline finished" (the whole project), a `used` line in `talos status`, and the tables
-of `talos cost`.
+"Pipeline finished" (the whole project), a `used` line in `batonix status`, and the tables
+of `batonix cost`.
 
 **The budget.** `budget` in `pipelines/default.yaml` maps a limit window to a share (0..1):
 
@@ -1225,12 +1239,12 @@ budget:
 `pauseIfOverBudget` runs at the start of every stage. It takes the last windows from the
 ledger (`latestLimits`) and asks `budgetBreach()` for the first window past its threshold
 that has not reset yet. If there is one, the stage pauses as `rate_limit` with that
-window's reset time, so the runner says "Wait until …" and `talos resume` continues. A
+window's reset time, so the runner says "Wait until …" and `batonix resume` continues. A
 window that already reset, or never said when it resets, never holds the pipeline. The
 windows are the subscription's, shared with everything else you run on it, but the ledger
 only knows what this project's agents last saw. `1` turns a threshold off.
 
-**Later.** The ledger is Talos's own record; an optional exporter to a self-hosted
+**Later.** The ledger is Batonix's own record; an optional exporter to a self-hosted
 Langfuse (a trace per run, a span per stage or task, a generation per agent run with its
 tokens and `$`) can be built on top of it.
 
