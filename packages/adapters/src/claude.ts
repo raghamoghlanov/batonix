@@ -1,7 +1,3 @@
-import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { appendFileSync } from "node:fs";
-import { createInterface } from "node:readline";
-import type { Readable } from "node:stream";
 import type {
   AgentAdapter,
   AgentEvent,
@@ -11,8 +7,22 @@ import type {
   LimitWindow,
   TokenUsage,
 } from "@batonix/core/agent";
-import { childEnv, runCommand } from "@batonix/core/child-env";
+import { runCommand } from "@batonix/core/child-env";
 import { BatonixError } from "@batonix/core/errors";
+import {
+  type AgentProcess,
+  collectStderr,
+  errorEvent,
+  killAfter,
+  lastLines,
+  type ProcessExit,
+  parseJsonLine,
+  readJsonLines,
+  spawnAgent,
+  spawnFailure,
+  timeoutError,
+  waitForExit,
+} from "./process.ts";
 
 type RateLimitInfo = Extract<AgentEvent, { type: "rate_limit" }>;
 
@@ -42,15 +52,6 @@ interface ClaudeModelUsage {
 export interface StreamOutcome {
   result?: ClaudeResult;
   rateLimit?: RateLimitInfo;
-}
-
-/** A child process with stdout and stderr piped and stdin closed. */
-type AgentProcess = ChildProcessByStdio<null, Readable, Readable>;
-
-interface ProcessExit {
-  code: number | null;
-  signal: string | null;
-  error?: Error;
 }
 
 /**
@@ -109,11 +110,7 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   async *run(task: AgentTask): AsyncGenerator<AgentEvent> {
-    const child = spawn(this.bin, this.buildArgs(task), {
-      cwd: task.cwd,
-      env: childEnv(),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawnAgent(this.bin, this.buildArgs(task), task.cwd);
 
     const exited = waitForExit(child);
     const stderr = collectStderr(child);
@@ -137,7 +134,7 @@ export class ClaudeAdapter implements AgentAdapter {
     outcome: StreamOutcome,
     stderr: string,
   ): AgentEvent {
-    if (exit.error) return errorEvent(this.spawnFailure(exit.error));
+    if (exit.error) return errorEvent(spawnFailure("claude", this.bin, exit.error));
     if (timedOut) return errorEvent(timeoutError(task.timeoutMs));
 
     const result = outcome.result;
@@ -160,14 +157,26 @@ export class ClaudeAdapter implements AgentAdapter {
     );
   }
 
-  private spawnFailure(error: Error): BatonixError {
-    const notFound = (error as NodeJS.ErrnoException).code === "ENOENT";
+  /** Replays a stage log this adapter wrote, for `batonix logs`. */
+  readLog(lines: string[]): AgentEvent[] {
+    return lines.flatMap((line) => {
+      const record = parseJsonLine(line);
 
-    return new BatonixError(
-      "Fatal",
-      notFound ? `claude CLI not found (${this.bin})` : error.message,
-    );
+      if (!record) return [];
+      if (record.type === "result") return [resultLogEvent(record as unknown as ClaudeResult)];
+
+      return parseClaudeEvent(record);
+    });
   }
+}
+
+/** A `result` line read back from a log: how that run ended. */
+function resultLogEvent(result: ClaudeResult): AgentEvent {
+  if (!result.is_error && result.subtype === "success") {
+    return { type: "done", summary: result.result ?? "", durationMs: result.duration_ms };
+  }
+
+  return errorEvent(new BatonixError("Transient", result.result ?? result.subtype));
 }
 
 // --- Command line -------------------------------------------------------------
@@ -188,36 +197,7 @@ function toolArgs(task: AgentTask): string[] {
   return ["--tools", baseTools.join(","), "--allowedTools", task.allowedTools.join(",")];
 }
 
-// --- Process plumbing ---------------------------------------------------------
-
-function waitForExit(child: AgentProcess): Promise<ProcessExit> {
-  return new Promise((resolve) => {
-    child.once("error", (error) => resolve({ code: null, signal: null, error }));
-    child.once("close", (code, signal) => resolve({ code, signal }));
-  });
-}
-
-/** Returns a function that gives everything written to stderr so far. */
-function collectStderr(child: AgentProcess): () => string {
-  let text = "";
-
-  child.stderr.on("data", (chunk: Buffer) => {
-    text += chunk.toString();
-  });
-
-  return () => text;
-}
-
-function killAfter(child: AgentProcess, ms: number) {
-  let fired = false;
-
-  const timer = setTimeout(() => {
-    fired = true;
-    child.kill("SIGTERM");
-  }, ms);
-
-  return { cancel: () => clearTimeout(timer), fired: () => fired };
-}
+// --- Stream -----------------------------------------------------------------
 
 /**
  * Reads stream-json lines, logs them raw and yields normalized events.
@@ -228,15 +208,7 @@ async function* readEvents(
   logFile: string | undefined,
   outcome: StreamOutcome,
 ): AsyncGenerator<AgentEvent> {
-  for await (const line of createInterface({ input: child.stdout })) {
-    if (!line.trim()) continue;
-
-    if (logFile) appendFileSync(logFile, `${line}\n`);
-
-    const record = parseJsonLine(line);
-
-    if (!record) continue;
-
+  for await (const record of readJsonLines(child, logFile)) {
     if (record.type === "result") {
       outcome.result = record as unknown as ClaudeResult;
       continue;
@@ -248,24 +220,6 @@ async function* readEvents(
       yield event;
     }
   }
-}
-
-function parseJsonLine(line: string): Record<string, unknown> | undefined {
-  try {
-    return JSON.parse(line) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-}
-
-function errorEvent(error: BatonixError, usage?: AgentUsage): AgentEvent {
-  return { type: "error", error, usage };
-}
-
-function timeoutError(timeoutMs: number): BatonixError {
-  return new BatonixError("Transient", `timeout ${Math.round(timeoutMs / 60000)} min`, {
-    code: "timeout",
-  });
 }
 
 // --- Usage --------------------------------------------------------------------
@@ -430,9 +384,6 @@ export function classifyClaudeFailure(f: ClaudeFailure): BatonixError {
   });
 }
 
-/** The last lines of the error output, or the exit code when there is none. */
 function shortFailure(f: ClaudeFailure): string {
-  const text = `${f.resultText ?? ""}\n${f.stderr}`.trim();
-
-  return text.split("\n").slice(-3).join(" ").slice(0, 300) || `exit ${f.exitCode}`;
+  return lastLines(`${f.resultText ?? ""}\n${f.stderr}`, f.exitCode);
 }

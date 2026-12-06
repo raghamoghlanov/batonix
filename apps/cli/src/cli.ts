@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
 import { listAdapters } from "@batonix/adapters/registry";
+import type { AgentAdapter, AgentEvent } from "@batonix/core/agent";
 import { workspaceDir } from "@batonix/core/config";
 import { BatonixError } from "@batonix/core/errors";
 import { bold, dim, green, progress, red, yellow } from "@batonix/core/progress";
 import { isRoleId, ROLE_IDS, TASK_ROLE_IDS } from "@batonix/core/role-ids";
+import { usedProviders } from "@batonix/orchestrator/roles";
 import type { CurrentTask, InterruptPayload, StageStatus } from "@batonix/orchestrator/state";
 import { costReport, projectSummary } from "@batonix/orchestrator/usage-report";
 import { Journal, type JournalEntry, stageLogFile } from "@batonix/workspace/journal";
@@ -285,7 +287,7 @@ function showLogs(stage: string, arg: string | undefined, opts: { lines: string 
 
   const project = resolveProject(arg);
   const file = logFile(project, stage);
-  const lines = readLogRecords(file).flatMap(describeLogRecord);
+  const lines = readLogEvents(file).flatMap(describeLogEvent);
 
   console.log(lines.slice(-Number(opts.lines)).join("\n"));
   console.log(dim(`\nfull log: ${file}`));
@@ -315,53 +317,57 @@ function logFile(project: Project, stage: string): string {
   return file;
 }
 
-function readLogRecords(file: string): Record<string, unknown>[] {
-  return readFileSync(file, "utf8")
+/** The raw lines of a stage log, read back by the adapter whose format they are in. */
+function readLogEvents(file: string): AgentEvent[] {
+  const lines = readFileSync(file, "utf8")
     .split("\n")
-    .filter((line) => line.trim())
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
-}
+    .filter((line) => line.trim());
 
-/** One raw stream-json record → the lines worth showing to a human. */
-function describeLogRecord(record: Record<string, unknown>): string[] {
-  if (record.type === "system" && record.subtype === "init") {
-    return [dim(`── session ${String(record.session_id)}`)];
+  for (const adapter of listAdapters()) {
+    const events = adapter.readLog(lines);
+
+    if (events.length > 0) return events;
   }
-
-  if (record.type === "result") return [dim(`── result: ${String(record.subtype)}`)];
-  if (record.type === "assistant") return assistantLines(record);
 
   return [];
 }
 
-function assistantLines(record: Record<string, unknown>): string[] {
-  const message = record.message as { content?: Array<Record<string, unknown>> } | undefined;
+/** One replayed event → the lines worth showing to a human. */
+function describeLogEvent(event: AgentEvent): string[] {
+  if (event.type === "session") return [dim(`── session ${event.sessionId}`)];
+  if (event.type === "text") return [event.text.trim()];
+  if (event.type === "tool") return [`▸ ${event.name} ${event.detail ?? ""}`.trimEnd()];
+  if (event.type === "done") return [dim("── result: success")];
+  if (event.type === "error") return [dim(`── result: error (${event.error.message})`)];
 
-  return (message?.content ?? []).flatMap(describeContentBlock);
-}
-
-function describeContentBlock(block: Record<string, unknown>): string[] {
-  if (block.type === "text") return [String(block.text).trim()];
-  if (block.type !== "tool_use") return [];
-
-  const input = (block.input ?? {}) as Record<string, unknown>;
-  const target = input.file_path ?? input.command ?? input.pattern ?? "";
-
-  return [`▸ ${String(block.name)} ${String(target)}`];
+  return [];
 }
 
 // --- doctor -------------------------------------------------------------------
 
+/** Only the providers the roles use can fail the check; the others are shown for reference. */
 async function checkSetup() {
+  const used = usedProviders();
+
   for (const adapter of listAdapters()) {
-    console.log(bold(adapter.id));
-
-    for (const check of await adapter.doctor()) {
-      console.log(`  ${check.ok ? green("✔") : red("✘")} ${check.name}  ${dim(check.detail)}`);
-
-      if (!check.ok) process.exitCode = 1;
-    }
+    await checkAdapter(adapter, used.includes(adapter.id));
   }
 
   console.log(`\nworkspace: ${workspaceDir()}`);
+}
+
+async function checkAdapter(adapter: AgentAdapter, used: boolean) {
+  console.log(`${bold(adapter.id)}${used ? "" : dim("  (no role uses it)")}`);
+
+  for (const check of await adapter.doctor()) {
+    console.log(`  ${checkMark(check.ok, used)} ${check.name}  ${dim(check.detail)}`);
+
+    if (!check.ok && used) process.exitCode = 1;
+  }
+}
+
+function checkMark(ok: boolean, used: boolean): string {
+  if (ok) return green("✔");
+
+  return used ? red("✘") : dim("–");
 }

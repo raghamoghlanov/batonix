@@ -219,3 +219,28 @@ describe("ClaudeAdapter.buildArgs", () => {
     expect(args.slice(-2)).toEqual(["--resume", task.sessionId]);
   });
 });
+
+describe("ClaudeAdapter.readLog", () => {
+  const adapter = new ClaudeAdapter("claude");
+
+  it("replays session, tool use and the result", () => {
+    const lines = [
+      JSON.stringify({ type: "system", subtype: "init", session_id: "s-1", model: "opus" }),
+      JSON.stringify({
+        type: "assistant",
+        message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "a.md" } }] },
+      }),
+      JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "done" }),
+    ];
+
+    expect(adapter.readLog(lines)).toEqual([
+      { type: "session", sessionId: "s-1", model: "opus" },
+      { type: "tool", name: "Read", detail: "a.md" },
+      { type: "done", summary: "done", durationMs: undefined },
+    ]);
+  });
+
+  it("ignores lines in another adapter's format", () => {
+    expect(adapter.readLog([JSON.stringify({ event: "init", conversation_id: "c" })])).toEqual([]);
+  });
+});

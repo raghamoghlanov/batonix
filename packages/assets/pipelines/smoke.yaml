@@ -22,7 +22,7 @@ roles:
   tech-lead: { model: haiku }
   qa: { model: haiku }
   developer: { model: haiku }
-  reviewer: { model: haiku }
+  reviewer: { provider: antigravity, model: gemini-4-neon-low } # as in default.yaml, but cheap
 
 gates:
   prd: false
@@ -39,3 +39,5 @@ brief: |
 budget:
   five_hour: 0.9
   seven_day: 0.8
+  antigravity_gemini_five_hour: 0.9
+  antigravity_gemini_seven_day: 0.8

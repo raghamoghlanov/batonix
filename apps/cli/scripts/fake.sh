@@ -16,6 +16,8 @@ repo=$(cd "$app/../.." && pwd)
 cd "${INIT_CWD:-.}"
 
 export BATONIX_CLAUDE_BIN="$repo/packages/fake-agent/src/fake-claude.ts"
+# Every role on Claude: the default pipeline runs the Reviewer on the real agy.
+export BATONIX_PIPELINE="$app/scripts/fake.yaml"
 export BATONIX_WORKSPACE="${BATONIX_WORKSPACE:-${TMPDIR:-/tmp}/batonix-fake-ws}"
 export FAKE_CLAUDE_STATE="$BATONIX_WORKSPACE/.fake-claude"
 

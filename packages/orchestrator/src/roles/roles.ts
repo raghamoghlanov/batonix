@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROLES_DIR } from "@batonix/assets";
-import type { ProviderId } from "@batonix/core/agent";
+import { PROVIDER_IDS, type ProviderId } from "@batonix/core/agent";
 import { loadPipelineConfig } from "@batonix/core/config";
 import { BatonixError } from "@batonix/core/errors";
 import { ROLE_IDS, type RoleId } from "@batonix/core/role-ids";
@@ -17,7 +17,7 @@ import { splitFrontmatter } from "../artifacts/frontmatter.ts";
 const RoleFrontmatter = z.object({
   id: z.enum(ROLE_IDS),
   title: z.string(),
-  provider: z.enum(["claude", "codex", "gemini"]),
+  provider: z.enum(PROVIDER_IDS),
   model: z.string().optional(),
   allowed_tools: z.array(z.string()).default([]),
   inputs: z.array(z.string()).default([]),
@@ -53,6 +53,11 @@ export function loadRole(id: RoleId): RoleSpec {
   }
 
   return withPipelineOverrides(fm, body);
+}
+
+/** The providers the roles run on, after the pipeline overrides. */
+export function usedProviders(): ProviderId[] {
+  return [...new Set(ROLE_IDS.map((id) => loadRole(id).provider))];
 }
 
 function readRoleFile(file: string): string {

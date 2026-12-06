@@ -12,8 +12,12 @@ defaults:
   command_timeout_minutes: 10 # per install / check / test command of the product
 
 # Per-role overrides of roles/<id>.md frontmatter (provider, model, limits).
-# Later, e.g.:  designer: { provider: gemini }
-roles: {}
+# Providers: claude, antigravity. A role moved to another provider needs that
+# provider's model id (`agy models` lists them).
+roles:
+  # The Reviewer runs on another vendor's model than the Developer, so it does not
+  # share the Developer's blind spots. Back to Claude: { provider: claude, model: opus }.
+  reviewer: { provider: antigravity, model: gemini-4-neon-high }
 
 # Human gates. false = auto-approve.
 gates:
@@ -23,6 +27,12 @@ gates:
 
 # Subscription budget: no new stage starts while a limit window is used past
 # this share (0..1); the pipeline pauses until the window resets. 1 = off.
+# five_hour and seven_day are Claude's windows. The Antigravity CLI has a pair
+# per model group: gemini (Gemini models) and other (Claude and GPT inside agy).
 budget:
   five_hour: 0.9
   seven_day: 0.8 # leaves a fifth of the week for your own work
+  antigravity_gemini_five_hour: 0.9
+  antigravity_gemini_seven_day: 0.8
+  antigravity_other_five_hour: 0.9
+  antigravity_other_seven_day: 0.8

@@ -4,10 +4,11 @@ import { resolve } from "node:path";
 import { DEFAULT_PIPELINE } from "@batonix/assets";
 import { parse as parseYamlString } from "yaml";
 import { z } from "zod";
+import { PROVIDER_IDS } from "./agent.ts";
 import { ROLE_IDS } from "./role-ids.ts";
 
 const RoleOverride = z.object({
-  provider: z.enum(["claude", "codex", "gemini"]).optional(),
+  provider: z.enum(PROVIDER_IDS).optional(),
   model: z.string().optional(),
   max_attempts: z.number().int().positive().optional(),
   timeout_minutes: z.number().positive().optional(),

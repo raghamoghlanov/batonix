@@ -1,0 +1,9 @@
+# Pipeline of `pnpm fake` (apps/cli/scripts/fake.sh): the default settings, but every
+# role on Claude, since the fake agent stands in for `claude` only. Without the
+# reviewer override of pipelines/default.yaml the Reviewer keeps the provider and
+# model of roles/reviewer.md.
+
+gates:
+  prd: true
+  arch: true
+  tasks: false

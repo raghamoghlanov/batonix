@@ -15,13 +15,14 @@ batonix run ./idea.md --name plant-reminder
 ```
 
 > **Status: early alpha (0.1).** The whole pipeline from idea to merged code works, and so
-> do gates, resume and cost tracking. Only Claude Code is supported for now. The security
+> do gates, resume and cost tracking. Agents run on Claude Code or the Antigravity CLI. The security
 > stage is not built yet. See the [roadmap](https://github.com/raghamoghlanov/batonix/blob/main/ROADMAP.md).
 
 ## Why Batonix
 
 - **Your subscription, not API keys.** Each role is run by an agent CLI you already pay a
-  flat subscription for (today Claude Code on Pro/Max). Batonix never reads API keys and
+  flat subscription for (Claude Code on Pro/Max, or the Antigravity CLI on your Google
+  account). Batonix never reads API keys and
   strips them from the agents' environment, so a run cannot quietly bill your API account.
 - **A process, not one long chat.** Each role has its own instructions, inputs, outputs and
   a template its document must match. A stage whose output fails validation is retried
@@ -30,8 +31,9 @@ batonix run ./idea.md --name plant-reminder
   architecture) for you to approve, edit or reject with a comment.
 - **Tests decide when code is done.** For each task, QA writes failing tests first and the
   Developer makes them pass. Batonix runs the product's own install, check and test
-  commands itself and does not let the Developer change the tests. A Reviewer on a
-  different model then approves the task or sends it back.
+  commands itself and does not let the Developer change the tests. A Reviewer on another
+  vendor's model (Gemini, through the Antigravity CLI) then approves the task or sends it
+  back.
 - **It survives interruptions.** A crash, a rate limit, an expired login or a closed laptop
   is not a lost run. `batonix resume` continues from the last checkpoint, and an
   interrupted stage continues the same agent session.
@@ -64,7 +66,12 @@ detailed walkthrough of the code is in [docs/ARCHITECTURE.md](https://github.com
 - **Node.js 24** or newer
 - **git**
 - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)**, installed and logged
-  in with a Pro or Max subscription (run `claude` once, then `/login`)
+  in with a Pro or Max subscription (run `claude` once, then `/login`). Every role but the
+  Reviewer uses it by default.
+- The **Antigravity CLI** (`agy`, formerly the Gemini CLI), signed in with your Google
+  account (run `agy` once): the Reviewer runs on it with `gemini-4-neon-high`. To keep
+  every role on Claude, set `reviewer: { provider: claude, model: opus }` under `roles`
+  in your pipeline yaml (see Configuration)
 - macOS or Linux (Windows is untested)
 
 ## Install
@@ -74,7 +81,8 @@ npm install -g batonix --allow-scripts=better-sqlite3
 batonix doctor
 ```
 
-`batonix doctor` checks that `claude` is installed and that no API key is set.
+`batonix doctor` checks that the agent CLIs your roles use are installed and signed in, and
+that no API key is set.
 
 <details>
 <summary>Why <code>--allow-scripts=better-sqlite3</code>?</summary>
@@ -162,9 +170,12 @@ The default settings are in [`pipelines/default.yaml`](https://github.com/ragham
 - `workspace`: where product repos are created (default `~/batonix-workspace`)
 - `gates`: which gates stop for a human (`prd` and `arch` on, `tasks` off)
 - `budget`: pause before a new stage once the 5-hour or 7-day subscription window is used
-  past this share (default 90% and 80%)
+  past this share (default 90% and 80%; the Antigravity CLI's windows are listed by model
+  group)
 - `defaults`: attempts, timeouts, review rounds, and an optional cap on the number of tasks
-- `roles`: per-role overrides of provider and model
+- `roles`: per-role overrides of provider and model, for example
+  `designer: { provider: antigravity, model: gemini-4-neon-high }` (`agy models` lists the
+  model ids)
 
 To use your own settings, copy that file, edit it, and point Batonix to it:
 
@@ -230,7 +241,8 @@ pnpm smoke
 ### Adding a provider
 
 1. Install the agent CLI and log in with your subscription.
-2. Write `packages/adapters/src/<id>.ts`, following `claude.ts`.
+2. Write `packages/adapters/src/<id>.ts`, following `claude.ts` or `antigravity.ts`, and
+   add the id to `PROVIDER_IDS` in `packages/core/src/agent.ts`.
 3. Register it in `packages/adapters/src/registry.ts`.
 4. Set `provider: <id>` on roles, in `packages/assets/roles/*.md` or in the pipeline yaml.
 
