@@ -1,18 +1,18 @@
 {
-  "name": "software-ai-factory",
+  "name": "talos",
   "version": "0.1.0",
   "private": true,
-  "description": "AI software factory: idea \u2192 PRD \u2192 architecture \u2192 code, orchestrated with LangGraph over subscription-based agent CLIs",
+  "description": "Talos, an AI software factory: idea \u2192 PRD \u2192 architecture \u2192 code, orchestrated with LangGraph over subscription-based agent CLIs",
   "type": "module",
   "bin": {
-    "factory": "src/cli.ts"
+    "talos": "src/cli.ts"
   },
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "factory": "node src/cli.ts",
-    "fake": "sh tests/fake-agent/factory-fake.sh",
+    "talos": "node src/cli.ts",
+    "fake": "sh tests/fake-agent/talos-fake.sh",
     "smoke": "sh scripts/smoke.sh",
     "lint": "biome check .",
     "format": "biome format --write .",

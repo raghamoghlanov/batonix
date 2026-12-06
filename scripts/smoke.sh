@@ -3,33 +3,33 @@
 # (pipelines/smoke.yaml, examples/smoke-idea.md). Uses the subscription, but little of it.
 #
 #   npm run smoke                          new project from examples/smoke-idea.md
-#   npm run smoke -- resume smoke-134501   any other factory command, with the smoke settings
+#   npm run smoke -- resume smoke-134501   any other talos command, with the smoke settings
 #
 # Exits non-zero when the pipeline did not finish.
 set -e
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
-export FACTORY_PIPELINE="$repo/pipelines/smoke.yaml"
-factory="node $repo/src/cli.ts"
+export TALOS_PIPELINE="$repo/pipelines/smoke.yaml"
+talos="node $repo/src/cli.ts"
 
 case "${1:-}" in
   "")
     project="smoke-$(date +%H%M%S)"
-    $factory run "$repo/examples/smoke-idea.md" --name "$project" || true
+    $talos run "$repo/examples/smoke-idea.md" --name "$project" || true
     ;;
   *)
-    $factory "$@"
+    $talos "$@"
     exit
     ;;
 esac
 
-status=$($factory status "$project" || true)
+status=$($talos status "$project" || true)
 
 echo
 echo "$status"
 echo
-$factory cost "$project" || true
+$talos cost "$project" || true
 
 case "$status" in
   *"Pipeline finished"*) ;;

@@ -1,9 +1,9 @@
 # Smoke run: the whole pipeline with real agents on a cheap model, as fast and cheap as
-# possible. Run it with `npm run smoke` (scripts/smoke.sh), which points FACTORY_PIPELINE
+# possible. Run it with `npm run smoke` (scripts/smoke.sh), which points TALOS_PIPELINE
 # at this file and uses examples/smoke-idea.md.
 
 # Apart from real projects.
-workspace: ~/Home/github/factory-smoke-ws
+workspace: ~/Home/github/talos-smoke-ws
 
 defaults:
   max_attempts: 2
@@ -31,7 +31,7 @@ gates:
 
 # Added to the prompt of every stage, so roles that never read the idea keep it small too.
 brief: |
-  This is a smoke run of the factory: build the smallest thing that meets the acceptance
+  This is a smoke run of Talos: build the smallest thing that meets the acceptance
   criteria of docs/00-idea.md and nothing more. No extra features, dependencies, layers,
   abstractions, configuration or infrastructure. Keep documents short; write
   "Not applicable" for a section that does not fit this product. Do not ask for more scope.

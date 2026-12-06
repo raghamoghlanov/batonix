@@ -1,4 +1,4 @@
-import type { FactoryError } from "../orchestrator/errors.ts";
+import type { TalosError } from "../orchestrator/errors.ts";
 import type { RoleId } from "../orchestrator/roles/role-ids.ts";
 
 /**
@@ -70,7 +70,7 @@ export type AgentEvent =
       windows?: Record<string, LimitWindow>;
     }
   | { type: "done"; summary: string; durationMs?: number; usage?: AgentUsage }
-  | { type: "error"; error: FactoryError; usage?: AgentUsage };
+  | { type: "error"; error: TalosError; usage?: AgentUsage };
 
 export interface DoctorCheck {
   name: string;

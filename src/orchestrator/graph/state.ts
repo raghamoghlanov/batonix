@@ -61,9 +61,9 @@ const merge = <T>(a: Record<string, T>, b: Record<string, T>) => ({ ...a, ...b }
 
 /**
  * Everything the graph remembers between steps. SqliteSaver stores a snapshot
- * of this after every node in <product>/.factory/checkpoints.db.
+ * of this after every node in <product>/.talos/checkpoints.db.
  */
-export const FactoryState = Annotation.Root({
+export const TalosState = Annotation.Root({
   projectDir: Annotation<string>,
   stages: Annotation<Record<string, StageStatus>>({ reducer: merge, default: () => ({}) }),
   gates: Annotation<Record<string, GateRecord>>({ reducer: merge, default: () => ({}) }),
@@ -77,5 +77,5 @@ export const FactoryState = Annotation.Root({
   next: Annotation<string>({ reducer: (_a, b) => b, default: () => "" }),
 });
 
-export type FactoryStateT = typeof FactoryState.State;
-export type FactoryUpdate = typeof FactoryState.Update;
+export type TalosStateT = typeof TalosState.State;
+export type TalosUpdate = typeof TalosState.Update;

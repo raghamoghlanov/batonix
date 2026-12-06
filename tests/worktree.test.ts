@@ -11,7 +11,7 @@ import {
 } from "../src/workspace/worktree.ts";
 
 function productRepo() {
-  const dir = join(mkdtempSync(join(tmpdir(), "factory-wt-")), "product");
+  const dir = join(mkdtempSync(join(tmpdir(), "talos-wt-")), "product");
 
   git(tmpdir(), ["init", "-q", "-b", "main", dir]);
   writeFileSync(join(dir, "README.md"), "product\n");

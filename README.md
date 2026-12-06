@@ -1,4 +1,4 @@
-# AI Software Factory
+# Talos
 
 Idea → PRD → UX spec → data model → architecture → tasks → for each task:
 failing tests → code → review → merge (next: security).
@@ -10,22 +10,22 @@ with no API keys. Orchestration is a LangGraph graph; state lives in SQLite (Sql
 ```bash
 npm install
 npm install-scripts approve better-sqlite3   # if npm warned about install scripts
-npm link                                     # provides the `factory` command
-factory doctor                               # claude is installed, no API keys
+npm link                                     # provides the `talos` command
+talos doctor                                 # claude is installed, no API keys
 ```
 
 ## Usage
 
 ```bash
-factory run ./idea.md --name habit-tracker   # creates ~/Home/github/factory-workspace/habit-tracker and runs the pipeline
-factory list                                 # all projects and where each one stands
-factory status habit-tracker                 # where the pipeline is now
-factory approve habit-tracker                # approve the gate
-factory reject habit-tracker -m "what to fix"
-factory resume habit-tracker                 # continue after a crash / rate limit / login / block
-factory logs business-analyst habit-tracker  # what the agent did
-factory logs T-003/developer habit-tracker   # the same for one stage of a task
-factory cost habit-tracker                   # tokens, API-equivalent $ and limits by stage, task, model
+talos run ./idea.md --name habit-tracker     # creates ~/Home/github/talos-workspace/habit-tracker and runs the pipeline
+talos list                                   # all projects and where each one stands
+talos status habit-tracker                   # where the pipeline is now
+talos approve habit-tracker                  # approve the gate
+talos reject habit-tracker -m "what to fix"
+talos resume habit-tracker                   # continue after a crash / rate limit / login / block
+talos logs business-analyst habit-tracker    # what the agent did
+talos logs T-003/developer habit-tracker     # the same for one stage of a task
+talos cost habit-tracker                     # tokens, API-equivalent $ and limits by stage, task, model
 ```
 
 In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]pprove [e]dit [r]eject [q]uit`.
@@ -41,10 +41,10 @@ In a terminal, `run` and `resume` ask for the gate decision themselves: `[a]ppro
 | 5 | Tech Lead | `docs/tasks/T-NNN.md` with dependencies | `tasks` (off) |
 | 6 | Task loop, per task in its own worktree: QA → Developer → Reviewer (another model) → merge | tests, code, `docs/reports/review-T-NNN.md` | |
 
-The product's `factory.yaml` (created by the setup task) names its `install`, `check` and
-`test` commands; the factory runs them itself to decide whether a task is done.
+The product's `talos.yaml` (created by the setup task) names its `install`, `check` and
+`test` commands; Talos runs them itself to decide whether a task is done.
 
-Gates are switched on and off in `pipelines/default.yaml`. The `budget` there pauses the pipeline before a stage once a subscription limit window (5-hour, 7-day) is used past a share; every agent run's tokens, API-equivalent cost and limits go to `.factory/usage.jsonl` (`factory cost`).
+Gates are switched on and off in `pipelines/default.yaml`. The `budget` there pauses the pipeline before a stage once a subscription limit window (5-hour, 7-day) is used past a share; every agent run's tokens, API-equivalent cost and limits go to `.talos/usage.jsonl` (`talos cost`).
 
 ## How it works
 
@@ -59,7 +59,7 @@ Detailed walkthrough (LangGraph basics, every file, CLI flow, resume): [docs/ARC
 | `src/orchestrator/nodes/` | `stage-runner.ts` (runs the agent, validation, retries, resume), document and task stages, task loop, gates, pause |
 | `src/adapters/` | the common `AgentAdapter` interface and `claude.ts` |
 
-Product repo: `docs/` (artifacts), `AGENTS.md` (+ `CLAUDE.md` → symlink), `.factory/`
+Product repo: `docs/` (artifacts), `AGENTS.md` (+ `CLAUDE.md` → symlink), `.talos/`
 (`checkpoints.db` is the graph state, `journal.json` holds agent sessions for resume, `runs/` holds logs).
 
 **Two-level resume:** the graph continues from its last checkpoint; an interrupted stage
@@ -87,17 +87,17 @@ To watch the whole flow yourself without spending the subscription:
 
 ```bash
 npm run fake                                         # new project from examples/mockidea.md
-npm run fake -- approve fake-134501                  # any factory command, with the fake agent
+npm run fake -- approve fake-134501                  # any talos command, with the fake agent
 FAKE_CLAUDE_SCENARIO=review-changes npm run fake     # with a misbehaviour
 ```
 
-Fake projects go to `$TMPDIR/factory-fake-ws` (or `$FACTORY_WORKSPACE`). Keep using
-`npm run fake -- …` for them: plain `factory` would run the real `claude`.
+Fake projects go to `$TMPDIR/talos-fake-ws` (or `$TALOS_WORKSPACE`). Keep using
+`npm run fake -- …` for them: plain `talos` would run the real `claude`.
 
 To check the real agents end to end as cheaply as possible (a one-endpoint idea, every role
 on `haiku`, no gates, at most two tasks; it does use the subscription):
 
 ```bash
 npm run smoke                          # new project from examples/smoke-idea.md
-npm run smoke -- resume smoke-134501   # any factory command, with the smoke settings
+npm run smoke -- resume smoke-134501   # any talos command, with the smoke settings
 ```

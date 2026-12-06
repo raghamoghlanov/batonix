@@ -1,10 +1,10 @@
 import { END, interrupt } from "@langchain/langgraph";
 import { Journal } from "../../workspace/journal.ts";
 import { projectAt } from "../../workspace/project.ts";
-import type { FactoryStateT, FactoryUpdate, PauseAnswer, PauseInfo } from "../graph/state.ts";
+import type { PauseAnswer, PauseInfo, TalosStateT, TalosUpdate } from "../graph/state.ts";
 
 /** Shared stop for rate limits, expired logins and blocked stages. */
-export function pauseNode(state: FactoryStateT): FactoryUpdate {
+export function pauseNode(state: TalosStateT): TalosUpdate {
   const pause = state.pause;
 
   if (!pause) return { next: END };

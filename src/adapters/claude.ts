@@ -2,7 +2,7 @@ import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
-import { FactoryError } from "../orchestrator/errors.ts";
+import { TalosError } from "../orchestrator/errors.ts";
 import { childEnv, runCommand } from "./env.ts";
 import type {
   AgentAdapter,
@@ -63,7 +63,7 @@ export class ClaudeAdapter implements AgentAdapter {
   readonly loginHint = "run `claude` in a terminal and do /login (Pro/Max subscription)";
   private readonly bin: string;
 
-  constructor(bin = process.env.FACTORY_CLAUDE_BIN ?? "claude") {
+  constructor(bin = process.env.TALOS_CLAUDE_BIN ?? "claude") {
     this.bin = bin;
   }
 
@@ -160,13 +160,10 @@ export class ClaudeAdapter implements AgentAdapter {
     );
   }
 
-  private spawnFailure(error: Error): FactoryError {
+  private spawnFailure(error: Error): TalosError {
     const notFound = (error as NodeJS.ErrnoException).code === "ENOENT";
 
-    return new FactoryError(
-      "Fatal",
-      notFound ? `claude CLI not found (${this.bin})` : error.message,
-    );
+    return new TalosError("Fatal", notFound ? `claude CLI not found (${this.bin})` : error.message);
   }
 }
 
@@ -258,12 +255,12 @@ function parseJsonLine(line: string): Record<string, unknown> | undefined {
   }
 }
 
-function errorEvent(error: FactoryError, usage?: AgentUsage): AgentEvent {
+function errorEvent(error: TalosError, usage?: AgentUsage): AgentEvent {
   return { type: "error", error, usage };
 }
 
-function timeoutError(timeoutMs: number): FactoryError {
-  return new FactoryError("Transient", `timeout ${Math.round(timeoutMs / 60000)} min`, {
+function timeoutError(timeoutMs: number): TalosError {
+  return new TalosError("Transient", `timeout ${Math.round(timeoutMs / 60000)} min`, {
     code: "timeout",
   });
 }
@@ -401,31 +398,31 @@ const SESSION_NOT_FOUND_TEXT = /no conversation found|session .*not found/;
 const BAD_OPTIONS_TEXT = /unknown option|invalid model|not a valid model|error: option/;
 
 /** Maps a failed Claude Code run onto the orchestrator's error classes. */
-export function classifyClaudeFailure(f: ClaudeFailure): FactoryError {
+export function classifyClaudeFailure(f: ClaudeFailure): TalosError {
   const text = `${f.resultText ?? ""}\n${f.stderr}`.toLowerCase();
 
   if (f.rateLimit?.status === "rejected" || RATE_LIMIT_TEXT.test(text)) {
-    return new FactoryError("RateLimit", "subscription limit reached", {
+    return new TalosError("RateLimit", "subscription limit reached", {
       resetsAt: f.rateLimit?.resetsAt,
     });
   }
 
   if (LOGIN_TEXT.test(text)) {
-    return new FactoryError("AuthExpired", "the agent needs to log in again", {
+    return new TalosError("AuthExpired", "the agent needs to log in again", {
       hint: f.loginHint,
     });
   }
 
   if (SESSION_NOT_FOUND_TEXT.test(text)) {
-    return new FactoryError("Transient", "agent session not found", { code: "session_not_found" });
+    return new TalosError("Transient", "agent session not found", { code: "session_not_found" });
   }
 
   if (BAD_OPTIONS_TEXT.test(text)) {
-    return new FactoryError("Fatal", `invalid claude launch options: ${shortFailure(f)}`);
+    return new TalosError("Fatal", `invalid claude launch options: ${shortFailure(f)}`);
   }
 
   // Crashes, overload, network errors and anything unrecognized: bounded retries.
-  return new FactoryError("Transient", shortFailure(f), {
+  return new TalosError("Transient", shortFailure(f), {
     code: f.signal ? `signal_${f.signal}` : undefined,
   });
 }

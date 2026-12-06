@@ -1,7 +1,7 @@
-# Rules for agents working on the factory repo
+# Rules for agents working on the Talos repo
 
 This file is for any coding agent (Claude Code, Codex, Gemini CLI, …) that changes the code
-of the **factory itself**. `CLAUDE.md` and `GEMINI.md` are symlinks to this file, so every
+of **Talos itself**. `CLAUDE.md` and `GEMINI.md` are symlinks to this file, so every
 tool reads the same rules.
 
 Do not confuse it with `templates/AGENTS.md`: that file is copied into each generated
@@ -9,7 +9,7 @@ Do not confuse it with `templates/AGENTS.md`: that file is copied into each gene
 
 ## What this repo is
 
-A CLI (`factory`) that turns an idea into a product by running agent CLIs role by role
+A CLI (`talos`) that turns an idea into a product by running agent CLIs role by role
 (Business Analyst → … → Security) over a LangGraph state machine. Agents run on
 subscriptions only, never on API keys.
 
@@ -18,11 +18,11 @@ changing `src/orchestrator/` or `src/runner.ts`.
 
 | Path | Contents |
 |---|---|
-| `src/cli.ts` | Entry point of the `factory` command |
+| `src/cli.ts` | Entry point of the `talos` command |
 | `src/runner.ts` | Drives the graph and answers gates and pauses |
 | `src/orchestrator/` | `graph/` (graph, state), `nodes/` (stage runner, document and task stages, task loop, gate, pause), `roles/` (role ids, loading, prompts), `artifacts/` (validation, task files, review reports, frontmatter), `errors.ts`, `progress.ts` |
 | `src/adapters/` | `AgentAdapter` interface and one file per agent CLI |
-| `src/workspace/` | Product repo, git helpers, task worktrees, product commands (`factory.yaml`), stage journal |
+| `src/workspace/` | Product repo, git helpers, task worktrees, product commands (`talos.yaml`), stage journal |
 | `roles/` | One markdown file per role: frontmatter + agent instructions |
 | `templates/` | Artifact templates and the product-repo `AGENTS.md` |
 | `pipelines/default.yaml` | Workspace folder, limits, gates, per-role overrides |
@@ -38,7 +38,7 @@ npm test        # vitest
 Both must pass before you report a task as done. Node 24+ runs the `.ts` files directly;
 there is no build step.
 
-Do not check a change with a real `factory run`: it spends the owner's subscription. The
+Do not check a change with a real `talos run`: it spends the owner's subscription. The
 end-to-end tests (`tests/pipeline.test.ts`) run the whole graph with a fake `claude`
 (`tests/fake-agent/fake-claude.ts`) instead. When you change how the graph, a stage or the
 task loop behaves, add or extend a scenario there.
@@ -104,7 +104,7 @@ whenever you:
 - change the state fields, the journal, the error classes or how resume works;
 - add or change a CLI command, a role, a template or a setting in `pipelines/default.yaml`;
 - add an adapter or change the `AgentAdapter` interface;
-- change anything else a reader would need to understand how the factory works.
+- change anything else a reader would need to understand how Talos works.
 
 Update the affected sections, tables and diagrams, not only the text. If a change makes
 part of the document wrong and you cannot fix it, say so in your report.
@@ -112,4 +112,4 @@ part of the document wrong and you cannot fix it, say so in your report.
 ## Git
 
 - Do not commit, push or create branches unless asked.
-- Do not edit generated product repos or their `.factory/` folders as part of a code change.
+- Do not edit generated product repos or their `.talos/` folders as part of a code change.

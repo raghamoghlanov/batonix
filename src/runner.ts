@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { createInterface, type Interface } from "node:readline/promises";
 import { Command } from "@langchain/langgraph";
-import { FactoryError, formatResetTime } from "./orchestrator/errors.ts";
+import { formatResetTime, TalosError } from "./orchestrator/errors.ts";
 import { openGraph } from "./orchestrator/graph/graph.ts";
 import type {
   GateAnswer,
@@ -124,8 +124,8 @@ function printGate(gate: GatePayload, files: string[]): void {
 }
 
 function printGateCommands(project: Project): undefined {
-  console.log(dim(`   Approve: factory approve ${project.slug}`));
-  console.log(dim(`   Reject:  factory reject ${project.slug} -m "what to fix"`));
+  console.log(dim(`   Approve: talos approve ${project.slug}`));
+  console.log(dim(`   Reject:  talos reject ${project.slug} -m "what to fix"`));
 
   return undefined;
 }
@@ -154,14 +154,14 @@ function openInEditor(files: string[]): void {
 }
 
 function quitAtGate(project: Project): undefined {
-  console.log(dim(`   Paused. To continue: factory resume ${project.slug}`));
+  console.log(dim(`   Paused. To continue: talos resume ${project.slug}`));
 
   return undefined;
 }
 
 // --- Pause: rate limit or login -----------------------------------------------
 
-/** `factory resume` means the human dealt with it; otherwise say what to do and exit. */
+/** `talos resume` means the human dealt with it; otherwise say what to do and exit. */
 function askToWait(
   project: Project,
   pause: PauseInfo,
@@ -171,7 +171,7 @@ function askToWait(
 
   console.log(`\n${yellow("⏸")} ${pause.stage}: ${pause.message}`);
   console.log(dim(`   ${whatToDoBeforeResume(pause)}`));
-  console.log(dim(`   Then: factory resume ${project.slug}`));
+  console.log(dim(`   Then: talos resume ${project.slug}`));
 
   return undefined;
 }
@@ -184,7 +184,7 @@ function whatToDoBeforeResume(pause: PauseInfo): string {
 
 // --- Pause: blocked stage -----------------------------------------------------
 
-/** `factory resume` on a blocked stage means "give it fresh attempts". */
+/** `talos resume` on a blocked stage means "give it fresh attempts". */
 async function askBlocked(
   project: Project,
   pause: PauseInfo,
@@ -206,8 +206,8 @@ function printBlocked(pause: PauseInfo): void {
 }
 
 function printBlockedCommands(project: Project): undefined {
-  console.log(dim(`   More attempts: factory resume ${project.slug}`));
-  console.log(dim(`   Stop:          factory abort ${project.slug}`));
+  console.log(dim(`   More attempts: talos resume ${project.slug}`));
+  console.log(dim(`   Stop:          talos abort ${project.slug}`));
 
   return undefined;
 }
@@ -238,7 +238,7 @@ async function askKey(rl: Interface, question: string): Promise<string> {
 }
 
 function reportError(project: Project, err: unknown) {
-  if (err instanceof FactoryError) {
+  if (err instanceof TalosError) {
     progress.error(`${err.kind}: ${err.message}`);
 
     if (err.hint) console.error(dim(`   ${err.hint}`));
@@ -246,5 +246,5 @@ function reportError(project: Project, err: unknown) {
     progress.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
   }
 
-  console.error(dim(`   State saved. After fixing: factory resume ${project.slug}`));
+  console.error(dim(`   State saved. After fixing: talos resume ${project.slug}`));
 }

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { validateArtifact } from "../src/orchestrator/artifacts/validate.ts";
 
 function setup(output: string | undefined) {
-  const dir = mkdtempSync(join(tmpdir(), "factory-validate-"));
+  const dir = mkdtempSync(join(tmpdir(), "talos-validate-"));
   const template = join(dir, "tpl.md");
 
   writeFileSync(template, "# T\n\n## Goals\n<!-- hint -->\n\n## Out of scope\n<!-- hint -->\n");

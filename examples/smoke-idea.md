@@ -1,6 +1,6 @@
 # Idea: Greeting API
 
-A tiny HTTP service with exactly one endpoint. It exists to check that the factory works
+A tiny HTTP service with exactly one endpoint. It exists to check that Talos works
 end to end, so it must stay as small as possible.
 
 ## What it does

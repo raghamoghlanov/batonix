@@ -5,8 +5,8 @@ import { parse as parseYamlString } from "yaml";
 import { z } from "zod";
 import { ROLE_IDS } from "./orchestrator/roles/role-ids.ts";
 
-/** Root of the factory repo (roles/, templates/, pipelines/ live here). */
-export const FACTORY_ROOT = resolve(import.meta.dirname, "..");
+/** Root of the Talos repo (roles/, templates/, pipelines/ live here). */
+export const TALOS_ROOT = resolve(import.meta.dirname, "..");
 
 const RoleOverride = z.object({
   provider: z.enum(["claude", "codex", "gemini"]).optional(),
@@ -16,7 +16,7 @@ const RoleOverride = z.object({
 });
 
 const PipelineConfig = z.object({
-  workspace: z.string().default("~/Home/github/factory-workspace"),
+  workspace: z.string().default("~/Home/github/talos-workspace"),
   defaults: z
     .object({
       max_attempts: z.number().int().positive().default(3),
@@ -52,7 +52,7 @@ let cached: PipelineConfig | undefined;
 export function loadPipelineConfig(): PipelineConfig {
   if (cached) return cached;
 
-  const file = process.env.FACTORY_PIPELINE ?? join(FACTORY_ROOT, "pipelines", "default.yaml");
+  const file = process.env.TALOS_PIPELINE ?? join(TALOS_ROOT, "pipelines", "default.yaml");
   cached = parsePipelineConfig(readFileSync(file, "utf8"));
 
   return cached;
@@ -64,7 +64,7 @@ export function parsePipelineConfig(yamlText: string): PipelineConfig {
 }
 
 export function workspaceDir(override?: string): string {
-  const raw = override ?? process.env.FACTORY_WORKSPACE ?? loadPipelineConfig().workspace;
+  const raw = override ?? process.env.TALOS_WORKSPACE ?? loadPipelineConfig().workspace;
   return resolve(raw.replace(/^~(?=$|\/)/, homedir()));
 }
 

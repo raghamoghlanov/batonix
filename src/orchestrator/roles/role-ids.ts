@@ -1,5 +1,5 @@
 /**
- * Every role the factory knows. Each id must have a matching roles/<id>.md
+ * Every role Talos knows. Each id must have a matching roles/<id>.md
  * (tests/roles.test.ts checks both directions), so adding a role means
  * adding the file and its id here.
  */

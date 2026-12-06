@@ -8,9 +8,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * End-to-end runs of the whole graph with tests/fake-agent/fake-claude.ts in
  * place of the claude CLI: real LangGraph, SQLite, git and worktrees, no
  * subscription. The adapter and the pipeline config are read once on import,
- * so the environment is set up before the factory modules are loaded.
+ * so the environment is set up before the Talos modules are loaded.
  */
-const root = mkdtempSync(join(tmpdir(), "factory-e2e-"));
+const root = mkdtempSync(join(tmpdir(), "talos-e2e-"));
 const workspace = join(root, "ws");
 const pipeline = join(root, "pipeline.yaml");
 const PIPELINE_BRIEF = "Build the smallest thing that works.";
@@ -26,8 +26,8 @@ writeFileSync(
     `brief: "${PIPELINE_BRIEF}"`,
   ].join("\n"),
 );
-process.env.FACTORY_PIPELINE = pipeline;
-process.env.FACTORY_CLAUDE_BIN = join(import.meta.dirname, "fake-agent", "fake-claude.ts");
+process.env.TALOS_PIPELINE = pipeline;
+process.env.TALOS_CLAUDE_BIN = join(import.meta.dirname, "fake-agent", "fake-claude.ts");
 
 const { drive, inspect } = await import("../src/runner.ts");
 const { initProject } = await import("../src/workspace/project.ts");
@@ -100,7 +100,7 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
       "Reviewer",
     ]);
 
-    for (const file of ["factory.yaml", "src/T-002.txt", "tests/T-002.test.sh"]) {
+    for (const file of ["talos.yaml", "src/T-002.txt", "tests/T-002.test.sh"]) {
       expect(existsSync(join(project.dir, file))).toBe(true);
     }
 

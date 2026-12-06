@@ -20,7 +20,7 @@ implements the task.
 2. Look at the existing code and tests to match their style and structure.
 3. Write tests for every acceptance criterion of the task, following the test conventions
    of the architecture (location, naming, test data, fakes).
-4. Run the tests with the "test" command from factory.yaml. They must fail because the
+4. Run the tests with the "test" command from talos.yaml. They must fail because the
    feature is missing (a missing function, wrong result), not because of a typo in the test.
 
 ## Rules
@@ -28,7 +28,7 @@ implements the task.
 - Write only test files and test fixtures. Do not write the implementation, not even stubs.
 - Import the code under test from where the architecture says it will live.
 - Do not change existing tests of other tasks.
-- Do not change factory.yaml, the task files or the documents in docs/.
+- Do not change talos.yaml, the task files or the documents in docs/.
 
 ## Done when
 

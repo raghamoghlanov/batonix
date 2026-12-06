@@ -4,7 +4,7 @@ import { Command } from "@langchain/langgraph";
 import { Command as Cli } from "commander";
 import { listAdapters } from "./adapters/registry.ts";
 import { workspaceDir } from "./config.ts";
-import { FactoryError } from "./orchestrator/errors.ts";
+import { TalosError } from "./orchestrator/errors.ts";
 import type { CurrentTask, InterruptPayload, StageStatus } from "./orchestrator/graph/state.ts";
 import { bold, dim, green, progress, red, yellow } from "./orchestrator/progress.ts";
 import { isRoleId, ROLE_IDS, TASK_ROLE_IDS } from "./orchestrator/roles/role-ids.ts";
@@ -17,8 +17,8 @@ import { readUsage, usageFile } from "./workspace/usage.ts";
 // --- Commands -----------------------------------------------------------------
 
 const cli = new Cli()
-  .name("factory")
-  .description("AI software factory: idea → PRD → architecture → code")
+  .name("talos")
+  .description("Talos, an AI software factory: idea → PRD → architecture → code")
   .showHelpAfterError();
 
 cli
@@ -89,7 +89,7 @@ cli
 try {
   await cli.parseAsync();
 } catch (err) {
-  if (!(err instanceof FactoryError)) throw err;
+  if (!(err instanceof TalosError)) throw err;
 
   progress.error(err.message);
   process.exitCode = 1;
@@ -134,7 +134,7 @@ async function decideGate(
   const { interrupt } = await inspect(project);
 
   if (interrupt?.kind !== "gate") {
-    throw new FactoryError("Fatal", "no gate is waiting for a decision (see factory status)");
+    throw new TalosError("Fatal", "no gate is waiting for a decision (see talos status)");
   }
 
   await drive(project, new Command({ resume: { decision, comment } }));
@@ -145,7 +145,7 @@ async function abortPipeline(arg?: string) {
   const { interrupt } = await inspect(project);
 
   if (!interrupt || interrupt.kind === "gate") {
-    throw new FactoryError("Fatal", "abort only works for a pause/block. At a gate use reject.");
+    throw new TalosError("Fatal", "abort only works for a pause/block. At a gate use reject.");
   }
 
   await drive(project, new Command({ resume: { action: "abort" } }));
@@ -182,7 +182,7 @@ async function showStatus(arg?: string) {
 
   const usage = projectSummary(readUsage(project));
 
-  if (usage) console.log(`\n${bold("used")} ${usage}  ${dim("(details: factory cost)")}`);
+  if (usage) console.log(`\n${bold("used")} ${usage}  ${dim("(details: talos cost)")}`);
 
   const whereStopped = whereStoppedLine(interrupt, snapshot.next, Object.keys(journal).length > 0);
 
@@ -232,7 +232,7 @@ function whereStoppedLine(
     return `${yellow("⏸")} Waiting for: decision on gate ${interrupt.gate}`;
   if (interrupt) return `${yellow("⏸")} Waiting for: ${interrupt.kind} — ${interrupt.message}`;
   if (nextNodes.length > 0)
-    return `${yellow("⏸")} Stopped before: ${nextNodes.join(", ")} → factory resume`;
+    return `${yellow("⏸")} Stopped before: ${nextNodes.join(", ")} → talos resume`;
   if (hasStarted) return `${green("■")} Pipeline finished`;
 
   return undefined;
@@ -256,7 +256,7 @@ async function listAllProjects() {
   const projects = listProjects();
 
   if (projects.length === 0) {
-    console.log(dim(`no projects in ${workspaceDir()}: run factory run <idea.md>`));
+    console.log(dim(`no projects in ${workspaceDir()}: run talos run <idea.md>`));
 
     return;
   }
@@ -288,7 +288,7 @@ function showLogs(stage: string, arg: string | undefined, opts: { lines: string 
 function requireStageKey(stage: string): void {
   if (isRoleId(stage) || isTaskStageKey(stage)) return;
 
-  throw new FactoryError(
+  throw new TalosError(
     "Fatal",
     `unknown stage "${stage}". Roles: ${ROLE_IDS.join(", ")}; task stages: T-003/${TASK_ROLE_IDS.join("|")}`,
   );
@@ -303,7 +303,7 @@ function isTaskStageKey(stage: string): boolean {
 function logFile(project: Project, stage: string): string {
   const file = stageLogFile(project, stage);
 
-  if (!existsSync(file)) throw new FactoryError("Fatal", `no log: ${file}`);
+  if (!existsSync(file)) throw new TalosError("Fatal", `no log: ${file}`);
 
   return file;
 }

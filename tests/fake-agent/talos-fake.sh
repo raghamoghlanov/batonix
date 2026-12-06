@@ -1,19 +1,19 @@
 #!/bin/sh
-# Runs the factory with the fake claude (tests/fake-agent/fake-claude.ts) instead of the
+# Runs Talos with the fake claude (tests/fake-agent/fake-claude.ts) instead of the
 # real one: the whole flow, no subscription used. Fake projects live in their own
 # workspace, apart from the real ones.
 #
 #   npm run fake                          new project from examples/mockidea.md
 #   npm run fake -- path/to/idea.md       new project from another idea
-#   npm run fake -- resume fake-134501    any other factory command, with the same fakes
+#   npm run fake -- resume fake-134501    any other talos command, with the same fakes
 #   FAKE_CLAUDE_SCENARIO=review-changes npm run fake
 set -e
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 
-export FACTORY_CLAUDE_BIN="$repo/tests/fake-agent/fake-claude.ts"
-export FACTORY_WORKSPACE="${FACTORY_WORKSPACE:-${TMPDIR:-/tmp}/factory-fake-ws}"
-export FAKE_CLAUDE_STATE="$FACTORY_WORKSPACE/.fake-claude"
+export TALOS_CLAUDE_BIN="$repo/tests/fake-agent/fake-claude.ts"
+export TALOS_WORKSPACE="${TALOS_WORKSPACE:-${TMPDIR:-/tmp}/talos-fake-ws}"
+export FAKE_CLAUDE_STATE="$TALOS_WORKSPACE/.fake-claude"
 
 case "${1:-}" in
   "" | *.md)
@@ -28,4 +28,4 @@ esac
 
 echo
 echo "fake agent calls: $FAKE_CLAUDE_STATE/calls.jsonl"
-echo "continue with: npm run fake -- <command> (plain factory would run the real claude)"
+echo "continue with: npm run fake -- <command> (plain talos would run the real claude)"

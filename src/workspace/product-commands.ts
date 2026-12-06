@@ -7,12 +7,12 @@ import { childEnv } from "../adapters/env.ts";
 import { loadPipelineConfig } from "../config.ts";
 
 /**
- * The contract between the factory and a product: factory.yaml in the product
+ * The contract between Talos and a product: talos.yaml in the product
  * root names the shell commands that install dependencies, run lint and type
  * checks, and run the tests. The setup task (T-001) creates it; the
  * orchestrator runs these commands itself to decide whether a task is done.
  */
-export const COMMANDS_FILE = "factory.yaml";
+export const COMMANDS_FILE = "talos.yaml";
 
 const ProductCommands = z.object({
   install: z.string().optional(),

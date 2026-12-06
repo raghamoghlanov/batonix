@@ -8,8 +8,8 @@ import { Journal, type JournalEntry, stageLogFile } from "../../workspace/journa
 import { type Project, projectAt } from "../../workspace/project.ts";
 import { appendUsage, latestLimits, readUsage } from "../../workspace/usage.ts";
 import { budgetBreach, percent, windowLabel } from "../budget.ts";
-import { FactoryError, formatResetTime } from "../errors.ts";
-import type { FactoryStateT, FactoryUpdate, PauseInfo } from "../graph/state.ts";
+import { formatResetTime, TalosError } from "../errors.ts";
+import type { PauseInfo, TalosStateT, TalosUpdate } from "../graph/state.ts";
 import { progress } from "../progress.ts";
 import {
   interruptedPrompt,
@@ -51,7 +51,7 @@ export interface Stage {
   /** The orchestrator's own check of the result; an empty list means done. */
   validate: (entry: JournalEntry) => string[];
   /** The stage's own part of the update after success: at least `next`. */
-  finish: (entry: JournalEntry) => FactoryUpdate;
+  finish: (entry: JournalEntry) => TalosUpdate;
 }
 
 /** The fields every stage resolves the same way; the caller adds the rest. */
@@ -70,9 +70,9 @@ interface StageRun {
 }
 
 /** After an agent error the runner either stops with an update or tries again. */
-type ErrorReaction = { stop: true; update: FactoryUpdate } | { stop: false; run: StageRun };
+type ErrorReaction = { stop: true; update: TalosUpdate } | { stop: false; run: StageRun };
 
-export function stageBase(roleId: RoleId, key: string, state: FactoryStateT): StageBase {
+export function stageBase(roleId: RoleId, key: string, state: TalosStateT): StageBase {
   const project = projectAt(state.projectDir);
   const role = loadRole(roleId);
   const adapter = getAdapter(role.provider);
@@ -96,7 +96,7 @@ export function stageBase(roleId: RoleId, key: string, state: FactoryStateT): St
  * Never calls interrupt() itself: when it needs a human it returns `pause`, and
  * the graph routes to the shared pause node.
  */
-export async function runStage(stage: Stage): Promise<FactoryUpdate> {
+export async function runStage(stage: Stage): Promise<TalosUpdate> {
   const overBudget = pauseIfOverBudget(stage);
 
   if (overBudget) return overBudget;
@@ -187,7 +187,7 @@ function reviseRun(stage: Stage, previous: JournalEntry): StageRun {
 async function runAgentOnce(
   stage: Stage,
   run: StageRun,
-): Promise<{ entry: JournalEntry; error?: FactoryError }> {
+): Promise<{ entry: JournalEntry; error?: TalosError }> {
   progress.agentStarted(stage.cwd);
 
   try {
@@ -200,10 +200,10 @@ async function runAgentOnce(
 async function readAgentRun(
   stage: Stage,
   run: StageRun,
-): Promise<{ entry: JournalEntry; error?: FactoryError }> {
+): Promise<{ entry: JournalEntry; error?: TalosError }> {
   let entry = run.entry;
   let finished = false;
-  let error: FactoryError | undefined;
+  let error: TalosError | undefined;
   let usage: AgentUsage | undefined;
 
   for await (const event of stage.adapter.run(buildAgentTask(stage, run))) {
@@ -218,13 +218,13 @@ async function readAgentRun(
   recordUsage(stage, { entry, mode: run.mode }, usage, finished);
 
   if (!finished && !error) {
-    error = new FactoryError("Transient", "the agent exited without a result");
+    error = new TalosError("Transient", "the agent exited without a result");
   }
 
   return { entry, error };
 }
 
-/** One line in .factory/usage.jsonl per agent run that reported its usage. */
+/** One line in .talos/usage.jsonl per agent run that reported its usage. */
 function recordUsage(stage: Stage, run: StageRun, usage: AgentUsage | undefined, ok: boolean) {
   if (!usage) return;
 
@@ -288,7 +288,7 @@ function markSessionStarted(stage: Stage, entry: JournalEntry, sessionId: string
 async function reactToError(
   stage: Stage,
   run: StageRun,
-  error: FactoryError,
+  error: TalosError,
 ): Promise<ErrorReaction> {
   const entry = stage.journal.update(stage.key, { lastError: error.toInfo() });
 
@@ -305,7 +305,7 @@ function retriesUsedUp(stage: Stage, entry: JournalEntry): boolean {
   return entry.transientRetries >= stage.transientRetryLimit;
 }
 
-function stop(update: FactoryUpdate): ErrorReaction {
+function stop(update: TalosUpdate): ErrorReaction {
   return { stop: true, update };
 }
 
@@ -330,7 +330,7 @@ function restartWithNewSession(stage: Stage, entry: JournalEntry): StageRun {
   return { entry: fresh, mode: "fresh" };
 }
 
-async function waitAndRetry(stage: Stage, run: StageRun, error: FactoryError): Promise<StageRun> {
+async function waitAndRetry(stage: Stage, run: StageRun, error: TalosError): Promise<StageRun> {
   const wait = BACKOFF_SECONDS[run.entry.transientRetries] ?? 60;
 
   const entry = stage.journal.update(stage.key, {
@@ -348,14 +348,14 @@ async function waitAndRetry(stage: Stage, run: StageRun, error: FactoryError): P
 export function pauseStage(
   stage: Pick<StageBase, "roleId" | "key">,
   info: Omit<PauseInfo, "stage">,
-): FactoryUpdate {
+): TalosUpdate {
   return {
     pause: { ...info, stage: stage.roleId, journalKey: stage.key },
     stages: { [stage.key]: info.kind === "blocked" ? "blocked" : "paused" },
   };
 }
 
-function pauseForRateLimit(stage: Stage, error: FactoryError): FactoryUpdate {
+function pauseForRateLimit(stage: Stage, error: TalosError): TalosUpdate {
   return pauseStage(stage, {
     kind: "rate_limit",
     message: `${stage.adapter.id} subscription limit, resets at ${formatResetTime(error.resetsAt)}`,
@@ -366,9 +366,9 @@ function pauseForRateLimit(stage: Stage, error: FactoryError): FactoryUpdate {
 /**
  * The budget from pipelines/default.yaml: while a subscription limit window is
  * used past its threshold, no new stage starts. Pauses like a rate limit, so
- * `factory resume` after the reset just continues.
+ * `talos resume` after the reset just continues.
  */
-function pauseIfOverBudget(stage: Stage): FactoryUpdate | undefined {
+function pauseIfOverBudget(stage: Stage): TalosUpdate | undefined {
   const limits = latestLimits(readUsage(stage.project));
   const breach = budgetBreach(limits, loadPipelineConfig().budget);
 
@@ -383,11 +383,11 @@ function pauseIfOverBudget(stage: Stage): FactoryUpdate | undefined {
   });
 }
 
-function pauseForLogin(stage: Stage, error: FactoryError): FactoryUpdate {
+function pauseForLogin(stage: Stage, error: TalosError): TalosUpdate {
   return pauseStage(stage, { kind: "auth", message: error.message, hint: stage.adapter.loginHint });
 }
 
-function blockedByFailures(stage: Stage, error: FactoryError): FactoryUpdate {
+function blockedByFailures(stage: Stage, error: TalosError): TalosUpdate {
   return pauseStage(stage, {
     kind: "blocked",
     message: `${stage.key}: repeated agent failure: ${error.message}`,
@@ -398,7 +398,7 @@ function attemptsExhausted(stage: Stage, run: StageRun): boolean {
   return run.entry.attempt > stage.role.maxAttempts;
 }
 
-function blockedByValidation(stage: Stage, run: StageRun): FactoryUpdate {
+function blockedByValidation(stage: Stage, run: StageRun): TalosUpdate {
   return pauseStage(stage, {
     kind: "blocked",
     message: `${stage.key}: ${stage.role.maxAttempts} attempts failed validation (work dir: ${stage.cwd})`,
@@ -421,8 +421,8 @@ function firstLines(problems: string[]): string {
   return problems.map((problem) => problem.split("\n")[0]).join("; ");
 }
 
-function completeStage(stage: Stage): FactoryUpdate {
-  const message = `factory(${stage.key}): ${stage.brief.outputs.join(", ")}`;
+function completeStage(stage: Stage): TalosUpdate {
+  const message = `talos(${stage.key}): ${stage.brief.outputs.join(", ")}`;
 
   commitAll(stage.cwd, message, roleAuthor(stage.roleId));
 

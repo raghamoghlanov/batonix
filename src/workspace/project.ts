@@ -8,18 +8,18 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
-import { FACTORY_ROOT, workspaceDir } from "../config.ts";
-import { FactoryError } from "../orchestrator/errors.ts";
+import { TALOS_ROOT, workspaceDir } from "../config.ts";
+import { TalosError } from "../orchestrator/errors.ts";
 import { commitAll, git } from "./git.ts";
 
 /**
- * A product repo: one per idea, created by the factory. Agents work here;
- * all artifacts (docs/, src/, tests/) and the factory's own state (.factory/) live here.
+ * A product repo: one per idea, created by Talos. Agents work here;
+ * all artifacts (docs/, src/, tests/) and Talos's own state (.talos/) live here.
  */
 export interface Project {
   slug: string;
   dir: string;
-  factoryDir: string;
+  talosDir: string;
   dbPath: string;
   threadId: string;
 }
@@ -27,9 +27,9 @@ export interface Project {
 export function projectAt(dir: string): Project {
   const abs = resolve(dir);
   const slug = basename(abs);
-  const factoryDir = join(abs, ".factory");
+  const talosDir = join(abs, ".talos");
 
-  return { slug, dir: abs, factoryDir, dbPath: join(factoryDir, "checkpoints.db"), threadId: slug };
+  return { slug, dir: abs, talosDir, dbPath: join(talosDir, "checkpoints.db"), threadId: slug };
 }
 
 /** Accepts a path, a slug inside the workspace, or nothing (current directory). */
@@ -40,7 +40,7 @@ export function resolveProject(arg?: string): Project {
 
   if (dir) return projectAt(dir);
 
-  throw new FactoryError(
+  throw new TalosError(
     "Fatal",
     `project "${arg}" not found (neither a path nor a name in ${workspaceDir()})`,
   );
@@ -53,11 +53,11 @@ function projectInCurrentDirOrOnlyOne(): Project {
 
   if (projects.length === 1 && projects[0]) return projectAt(projects[0]);
 
-  throw new FactoryError(
+  throw new TalosError(
     "Fatal",
     projects.length
       ? `specify a project: ${projects.map((p) => basename(p)).join(", ")}`
-      : "project not found: run `factory run <idea.md>`",
+      : "project not found: run `talos run <idea.md>`",
   );
 }
 
@@ -77,7 +77,7 @@ export function listProjects(): Project[] {
 }
 
 function isProjectDir(dir: string): boolean {
-  return existsSync(join(dir, ".factory"));
+  return existsSync(join(dir, ".talos"));
 }
 
 export function slugify(name: string): string {
@@ -96,7 +96,7 @@ export function initProject(
 ): Project {
   const idea = resolve(ideaPath);
 
-  if (!existsSync(idea)) throw new FactoryError("Fatal", `idea file not found: ${idea}`);
+  if (!existsSync(idea)) throw new TalosError("Fatal", `idea file not found: ${idea}`);
 
   const slug = slugify(opts.name ?? basename(idea, extname(idea)));
   const project = projectAt(join(workspaceDir(opts.workspace), slug));
@@ -106,9 +106,9 @@ export function initProject(
   writeIdeaAndRules(project, idea);
   copyArtifactTemplates(project);
 
-  commitAll(project.dir, "factory: idea and project rules", {
-    name: "factory",
-    email: "factory@factory.local",
+  commitAll(project.dir, "talos: idea and project rules", {
+    name: "talos",
+    email: "talos@talos.local",
   });
 
   return project;
@@ -117,16 +117,16 @@ export function initProject(
 function assertNoProjectYet(project: Project): void {
   if (!isProjectDir(project.dir)) return;
 
-  throw new FactoryError(
+  throw new TalosError(
     "Fatal",
-    `project ${project.dir} already exists. Continue: factory resume ${project.slug}. New one: --name <another-name>`,
+    `project ${project.dir} already exists. Continue: talos resume ${project.slug}. New one: --name <another-name>`,
   );
 }
 
 function createFolders(project: Project): void {
   mkdirSync(join(project.dir, "docs"), { recursive: true });
-  mkdirSync(join(project.factoryDir, "runs"), { recursive: true });
-  mkdirSync(join(project.factoryDir, "templates"), { recursive: true });
+  mkdirSync(join(project.talosDir, "runs"), { recursive: true });
+  mkdirSync(join(project.talosDir, "templates"), { recursive: true });
 
   if (!existsSync(join(project.dir, ".git"))) git(project.dir, ["init", "-q", "-b", "main"]);
 }
@@ -134,19 +134,16 @@ function createFolders(project: Project): void {
 /** Layer 1: shared rules every agent reads automatically (CLAUDE.md links to AGENTS.md). */
 function writeIdeaAndRules(project: Project, idea: string): void {
   writeFileSync(join(project.dir, "docs", "00-idea.md"), readFileSync(idea, "utf8"));
-  copyFileSync(join(FACTORY_ROOT, "templates", "AGENTS.md"), join(project.dir, "AGENTS.md"));
+  copyFileSync(join(TALOS_ROOT, "templates", "AGENTS.md"), join(project.dir, "AGENTS.md"));
   symlinkSync("AGENTS.md", join(project.dir, "CLAUDE.md"));
-  writeFileSync(join(project.dir, ".gitignore"), ".factory/\nnode_modules/\n.DS_Store\n");
+  writeFileSync(join(project.dir, ".gitignore"), ".talos/\nnode_modules/\n.DS_Store\n");
 }
 
 /** Layer 3: artifact templates, readable by agents but kept out of the product history. */
 function copyArtifactTemplates(project: Project): void {
-  const templates = readdirSync(join(FACTORY_ROOT, "templates")).filter((f) => f !== "AGENTS.md");
+  const templates = readdirSync(join(TALOS_ROOT, "templates")).filter((f) => f !== "AGENTS.md");
 
   for (const file of templates) {
-    copyFileSync(
-      join(FACTORY_ROOT, "templates", file),
-      join(project.factoryDir, "templates", file),
-    );
+    copyFileSync(join(TALOS_ROOT, "templates", file), join(project.talosDir, "templates", file));
   }
 }

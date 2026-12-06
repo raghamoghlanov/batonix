@@ -14,8 +14,8 @@ import {
 import { readReview } from "../artifacts/review.ts";
 import { TASKS_DIR } from "../artifacts/tasks.ts";
 import { validateArtifact } from "../artifacts/validate.ts";
-import { FactoryError } from "../errors.ts";
-import type { CurrentTask, FactoryStateT, FactoryUpdate } from "../graph/state.ts";
+import { TalosError } from "../errors.ts";
+import type { CurrentTask, TalosStateT, TalosUpdate } from "../graph/state.ts";
 import { progress } from "../progress.ts";
 import type { TaskRoleId } from "../roles/role-ids.ts";
 import { pauseStage, runStage, type Stage, stageBase } from "./stage-runner.ts";
@@ -26,28 +26,28 @@ import { pauseStage, runStage, type Stage, stageBase } from "./stage-runner.ts";
  * current task's worktree; the orchestrator checks each result itself
  * (changed files, product commands, the review verdict).
  */
-const TASK_STAGES: Record<TaskRoleId, (state: FactoryStateT, task: CurrentTask) => Stage> = {
+const TASK_STAGES: Record<TaskRoleId, (state: TalosStateT, task: CurrentTask) => Stage> = {
   qa: qaStage,
   developer: developerStage,
   reviewer: reviewerStage,
 };
 
 export function makeTaskRoleNode(roleId: TaskRoleId) {
-  return (state: FactoryStateT): Promise<FactoryUpdate> =>
+  return (state: TalosStateT): Promise<TalosUpdate> =>
     runStage(TASK_STAGES[roleId](state, requireCurrentTask(state)));
 }
 
-function requireCurrentTask(state: FactoryStateT): CurrentTask {
+function requireCurrentTask(state: TalosStateT): CurrentTask {
   if (state.currentTask) return state.currentTask;
 
-  throw new FactoryError("Fatal", "no current task: the task loop lost its place");
+  throw new TalosError("Fatal", "no current task: the task loop lost its place");
 }
 
 /** What every task stage shares: its journal key, worktree and role template. */
-function taskStageBase(roleId: TaskRoleId, state: FactoryStateT, task: CurrentTask) {
+function taskStageBase(roleId: TaskRoleId, state: TalosStateT, task: CurrentTask) {
   const base = stageBase(roleId, `${task.id}/${roleId}`, state);
   const templatePath = base.role.template
-    ? join(base.project.factoryDir, "templates", base.role.template)
+    ? join(base.project.talosDir, "templates", base.role.template)
     : undefined;
 
   return {
@@ -64,7 +64,7 @@ function taskFile(task: CurrentTask): string {
 
 // --- QA -----------------------------------------------------------------------
 
-function qaStage(state: FactoryStateT, task: CurrentTask): Stage {
+function qaStage(state: TalosStateT, task: CurrentTask): Stage {
   const { templatePath, ...base } = taskStageBase("qa", state, task);
 
   return {
@@ -105,7 +105,7 @@ function qaProblems(task: CurrentTask, entry: JournalEntry): string[] {
 
 // --- Developer ----------------------------------------------------------------
 
-function developerStage(state: FactoryStateT, task: CurrentTask): Stage {
+function developerStage(state: TalosStateT, task: CurrentTask): Stage {
   const { templatePath, ...base } = taskStageBase("developer", state, task);
 
   return {
@@ -204,7 +204,7 @@ function runAndReport(dir: string, name: CommandName, command: string): CommandR
 
 // --- Reviewer -----------------------------------------------------------------
 
-function reviewerStage(state: FactoryStateT, task: CurrentTask): Stage {
+function reviewerStage(state: TalosStateT, task: CurrentTask): Stage {
   const { templatePath, ...base } = taskStageBase("reviewer", state, task);
   const report = `docs/reports/review-${task.id}.md`;
 
@@ -245,7 +245,7 @@ function reviewerProblems(
 }
 
 /** Approve → merge. Changes → back to the developer, until the review rounds run out. */
-function afterReview(task: CurrentTask, report: string): FactoryUpdate {
+function afterReview(task: CurrentTask, report: string): TalosUpdate {
   const { review } = readReview(task.worktree, report);
 
   if (review?.verdict !== "changes") return { next: "merge_task" };

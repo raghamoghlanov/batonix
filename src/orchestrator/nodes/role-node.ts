@@ -3,7 +3,7 @@ import { loadPipelineConfig } from "../../config.ts";
 import { validateTaskFolder } from "../artifacts/tasks.ts";
 import { validateArtifact } from "../artifacts/validate.ts";
 import type { NextNode } from "../graph/graph.ts";
-import type { FactoryStateT, FactoryUpdate } from "../graph/state.ts";
+import type { TalosStateT, TalosUpdate } from "../graph/state.ts";
 import type { RoleId } from "../roles/role-ids.ts";
 import { runStage, type Stage, stageBase } from "./stage-runner.ts";
 
@@ -13,15 +13,15 @@ import { runStage, type Stage, stageBase } from "./stage-runner.ts";
  * result is checked against the role's template.
  */
 export function makeRoleNode(roleId: RoleId, nextNodeOnSuccess: NextNode) {
-  return (state: FactoryStateT): Promise<FactoryUpdate> =>
+  return (state: TalosStateT): Promise<TalosUpdate> =>
     runStage(documentStage(roleId, state, nextNodeOnSuccess));
 }
 
-function documentStage(roleId: RoleId, state: FactoryStateT, nextNodeOnSuccess: NextNode): Stage {
+function documentStage(roleId: RoleId, state: TalosStateT, nextNodeOnSuccess: NextNode): Stage {
   const base = stageBase(roleId, roleId, state);
   const { role, project } = base;
   const templatePath = role.template
-    ? join(project.factoryDir, "templates", role.template)
+    ? join(project.talosDir, "templates", role.template)
     : undefined;
 
   return {

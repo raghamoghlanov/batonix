@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FactoryErrorInfo } from "../orchestrator/errors.ts";
+import type { TalosErrorInfo } from "../orchestrator/errors.ts";
 import type { Project } from "./project.ts";
 
 /**
@@ -24,7 +24,7 @@ export interface JournalEntry {
   transientRetries: number;
   /** Validation problems of the last attempt, sent back as feedback. */
   problems?: string[];
-  lastError?: FactoryErrorInfo;
+  lastError?: TalosErrorInfo;
   updatedAt: string;
 }
 
@@ -34,7 +34,7 @@ export class Journal {
   private readonly file: string;
 
   constructor(project: Project) {
-    this.file = join(project.factoryDir, "journal.json");
+    this.file = join(project.talosDir, "journal.json");
   }
 
   private read(): JournalData {
@@ -70,7 +70,7 @@ export class Journal {
   }
 }
 
-/** The raw agent log of a stage: .factory/runs/<key>.jsonl, with "/" turned into "-". */
+/** The raw agent log of a stage: .talos/runs/<key>.jsonl, with "/" turned into "-". */
 export function stageLogFile(project: Project, stage: string): string {
-  return join(project.factoryDir, "runs", `${stage.replaceAll("/", "-")}.jsonl`);
+  return join(project.talosDir, "runs", `${stage.replaceAll("/", "-")}.jsonl`);
 }
