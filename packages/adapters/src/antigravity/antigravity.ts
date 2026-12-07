@@ -7,7 +7,6 @@ import type {
 } from "@batonix/core/agent";
 import { runCommand } from "@batonix/core/child-env";
 import { BatonixError } from "@batonix/core/errors";
-import { readModels, readQuota, signInProblem } from "./antigravity-account.ts";
 import {
   type AgentStream,
   CliAdapter,
@@ -16,6 +15,7 @@ import {
   type RunResult,
 } from "../cli-adapter.ts";
 import { asRecord } from "../process.ts";
+import { readModels, readQuota, signInProblem } from "./antigravity-account.ts";
 
 /** The terminal `result` event of `agy --print --output-format stream-json`. */
 export interface AntigravityResult {

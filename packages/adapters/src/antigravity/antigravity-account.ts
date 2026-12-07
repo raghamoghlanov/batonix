@@ -3,8 +3,8 @@ import { promisify } from "node:util";
 import type { LimitWindow } from "@batonix/core/agent";
 import { childEnv } from "@batonix/core/child-env";
 import { BatonixError } from "@batonix/core/errors";
-import type { LimitWindows } from "./cli-adapter.ts";
-import { asRecord, lastLines } from "./process.ts";
+import type { LimitWindows } from "../cli-adapter.ts";
+import { asRecord, lastLines } from "../process.ts";
 
 /**
  * What `agy` says about the account without an agent turn, spending no quota:

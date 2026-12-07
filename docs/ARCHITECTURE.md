@@ -67,7 +67,7 @@ Layers, top to bottom:
  packages/orchestrator/src/nodes/ ─── what each node does (stage runner, role and task stages, gates, pause)
       │
       ▼
- packages/adapters/src/<id>.ts ───── starts `claude -p …` or `agy --print …` as a child process
+ packages/adapters/src/<id>/<id>.ts ───── starts `claude -p …` or `agy --print …` as a child process
       │
       ▼
  Claude Code or the Antigravity CLI (on a subscription) writes files in the product repo
@@ -151,9 +151,9 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/orchestrator/src/budget.ts` | The subscription budget: which limit window is used past its threshold. |
 | `packages/orchestrator/src/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `batonix cost`. |
 | `packages/adapters/src/cli-adapter.ts` | `CliAdapter`, the base class of every adapter that runs an agent CLI headless: the shared `run()` and `readLog()`, the `AgentStream` interface each CLI implements, and `classifyCliFailure`. |
-| `packages/adapters/src/claude.ts` | The Claude Code implementation: command line, `ClaudeStream`, error patterns. |
-| `packages/adapters/src/antigravity.ts` | The Antigravity CLI (`agy`) implementation: command line and permission rules, `AntigravityStream`, error patterns. |
-| `packages/adapters/src/antigravity-account.ts` | What `agy` tells about the account for free: its models (`agy models`) and quota (`agy usage --json`). |
+| `packages/adapters/src/claude/claude.ts` | The Claude Code implementation: command line, `ClaudeStream`, error patterns. |
+| `packages/adapters/src/antigravity/antigravity.ts` | The Antigravity CLI (`agy`) implementation: command line and permission rules, `AntigravityStream`, error patterns. |
+| `packages/adapters/src/antigravity/antigravity-account.ts` | What `agy` tells about the account for free: its models (`agy models`) and quota (`agy usage --json`). |
 | `packages/adapters/src/process.ts` | Process plumbing under `CliAdapter`: spawn, JSON lines, timeout, exit. |
 | `packages/adapters/src/registry.ts` | Map of "provider id → adapter". |
 | `packages/workspace/src/project.ts` | Creating and finding product repos. |
@@ -228,11 +228,11 @@ graph TD
   runner --> report
   gatenode --> git
   pausenode --> journal
-  registry --> claude[adapters/claude.ts]
-  registry --> antigravity[adapters/antigravity.ts]
+  registry --> claude[adapters/claude/claude.ts]
+  registry --> antigravity[adapters/antigravity/antigravity.ts]
   claude --> cliadapter[adapters/cli-adapter.ts]
   antigravity --> cliadapter
-  antigravity --> account[adapters/antigravity-account.ts]
+  antigravity --> account[adapters/antigravity/antigravity-account.ts]
   cliadapter --> process[adapters/process.ts]
   account --> env
   process --> env[core/child-env.ts]
@@ -936,7 +936,7 @@ workspace and in the current folder; if the workspace has a single project, it t
 
 The contract lives in `@batonix/core`, not next to the adapters, so `workspace` and
 `orchestrator` can use its types without depending on any adapter. The implementations are
-in `packages/adapters/src/<id>.ts`.
+in `packages/adapters/src/<id>/<id>.ts`.
 
 ```ts
 const PROVIDER_IDS = ["claude", "antigravity", "codex"] as const;

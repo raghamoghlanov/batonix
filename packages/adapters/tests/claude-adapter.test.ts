@@ -4,7 +4,7 @@ import {
   ClaudeAdapter,
   ClaudeStream,
   parseClaudeEvent,
-} from "../src/claude.ts";
+} from "../src/claude/claude.ts";
 import { type CliFailure, classifyCliFailure } from "../src/cli-adapter.ts";
 
 const classifyClaudeFailure = (failure: CliFailure) =>

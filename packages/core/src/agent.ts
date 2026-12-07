@@ -4,7 +4,7 @@ import type { RoleId } from "./role-ids.ts";
 /**
  * The one interface the orchestrator knows. Each agent CLI (Claude Code, the
  * Antigravity CLI; Codex later) gets its own implementation in
- * packages/adapters/src/<id>.ts.
+ * packages/adapters/src/<id>/<id>.ts.
  */
 export const PROVIDER_IDS = ["claude", "antigravity", "codex"] as const;
 

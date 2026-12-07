@@ -10,8 +10,8 @@ import {
   AntigravityStream,
   permissionRules,
   promptText,
-} from "../src/antigravity.ts";
-import { parseModels, parseQuota } from "../src/antigravity-account.ts";
+} from "../src/antigravity/antigravity.ts";
+import { parseModels, parseQuota } from "../src/antigravity/antigravity-account.ts";
 import { type CliFailure, classifyCliFailure } from "../src/cli-adapter.ts";
 
 const classifyAntigravityFailure = (failure: CliFailure) =>

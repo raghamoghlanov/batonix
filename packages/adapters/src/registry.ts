@@ -1,10 +1,10 @@
 import type { AgentAdapter, ProviderId } from "@batonix/core/agent";
 import { BatonixError } from "@batonix/core/errors";
-import { AntigravityAdapter } from "./antigravity.ts";
-import { ClaudeAdapter } from "./claude.ts";
+import { AntigravityAdapter } from "./antigravity/antigravity.ts";
+import { ClaudeAdapter } from "./claude/claude.ts";
 
 /**
- * Provider id → adapter. To add Codex later: write packages/adapters/src/<id>.ts
+ * Provider id → adapter. To add Codex later: write packages/adapters/src/<id>/<id>.ts
  * implementing AgentAdapter and register it here.
  */
 const adapters: Partial<Record<ProviderId, AgentAdapter>> = {

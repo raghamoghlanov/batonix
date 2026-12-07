@@ -243,7 +243,7 @@ pnpm smoke
 ### Adding a provider
 
 1. Install the agent CLI and log in with your subscription.
-2. Write `packages/adapters/src/<id>.ts`, following `claude.ts` or `antigravity.ts`, and
+2. Write `packages/adapters/src/<id>/<id>.ts`, following `claude.ts` or `antigravity.ts`, and
    add the id to `PROVIDER_IDS` in `packages/core/src/agent.ts`.
 3. Register it in `packages/adapters/src/registry.ts`.
 4. Set `agent: <id>/<model>` on roles in the pipeline yaml (`defaults.agent` or
