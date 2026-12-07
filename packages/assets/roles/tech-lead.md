@@ -1,8 +1,6 @@
 ---
 id: tech-lead
 title: Tech Lead
-provider: claude
-model: opus
 allowed_tools: [Read, Write, Edit, Glob, Grep]
 inputs: [docs/01-prd.md, docs/02-ux-spec.md, docs/03-data-model.md, docs/04-architecture.md]
 outputs: [docs/tasks/]

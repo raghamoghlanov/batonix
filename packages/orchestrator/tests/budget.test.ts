@@ -1,5 +1,6 @@
+import { loadPipelineConfig } from "@batonix/core/config";
 import { describe, expect, it } from "vitest";
-import { budgetBreach } from "../src/budget.ts";
+import { budgetBreach, windowLabel } from "../src/budget.ts";
 
 describe("budgetBreach", () => {
   const now = 1_000_000;
@@ -43,5 +44,21 @@ describe("budgetBreach", () => {
     expect(
       budgetBreach({ five_hour: { utilization: 0.99, resetsAt: now + 60 } }, { five_hour: 1 }, now),
     ).toBeUndefined();
+  });
+});
+
+describe("windowLabel", () => {
+  it("has a short label for every window in the default budget", () => {
+    for (const window of Object.keys(loadPipelineConfig().budget)) {
+      expect(windowLabel(window), window).not.toBe(window);
+    }
+  });
+
+  it("names the Antigravity windows by group", () => {
+    expect(windowLabel("antigravity_other_five_hour")).toBe("agy Claude/GPT 5h");
+  });
+
+  it("keeps the name of an unknown window", () => {
+    expect(windowLabel("antigravity_veo_daily")).toBe("antigravity_veo_daily");
   });
 });

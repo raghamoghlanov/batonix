@@ -1,8 +1,6 @@
 ---
 id: data-analyst
 title: Data Analyst
-provider: claude
-model: sonnet
 allowed_tools: [Read, Write, Edit, Glob, Grep]
 inputs: [docs/01-prd.md, docs/02-ux-spec.md]
 outputs: [docs/03-data-model.md]

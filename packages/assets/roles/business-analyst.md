@@ -1,8 +1,6 @@
 ---
 id: business-analyst
 title: Business Analyst
-provider: claude
-model: opus
 allowed_tools: [Read, Write, Edit, Glob, Grep]
 inputs: [docs/00-idea.md]
 outputs: [docs/01-prd.md]

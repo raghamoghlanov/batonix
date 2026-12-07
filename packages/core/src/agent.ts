@@ -2,10 +2,13 @@ import type { BatonixError } from "./errors.ts";
 import type { RoleId } from "./role-ids.ts";
 
 /**
- * The one interface the orchestrator knows. Each agent CLI (Claude Code now,
- * Codex / Gemini later) gets its own implementation in packages/adapters/src/<id>.ts.
+ * The one interface the orchestrator knows. Each agent CLI (Claude Code, the
+ * Antigravity CLI; Codex later) gets its own implementation in
+ * packages/adapters/src/<id>.ts.
  */
-export type ProviderId = "claude" | "codex" | "gemini";
+export const PROVIDER_IDS = ["claude", "antigravity", "codex"] as const;
+
+export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 export interface AgentTask {
   /** Role id, used for logs and progress output. */
@@ -84,6 +87,17 @@ export interface AgentAdapter {
   /** Shown to the human when the CLI reports an expired login. */
   readonly loginHint: string;
   doctor(): Promise<DoctorCheck[]>;
+  /**
+   * The model ids the CLI accepts, checked before a run starts. Undefined when
+   * the CLI has no way to list them (any id passes); throws when it should
+   * list them but cannot, such as a missing binary.
+   */
+  listModels(): Promise<string[] | undefined>;
   /** Runs one agent session; always ends with exactly one `done` or `error` event. */
   run(task: AgentTask): AsyncIterable<AgentEvent>;
+  /**
+   * Replays the raw lines a run appended to `AgentTask.logFile` as normalized
+   * events, for `batonix logs`. Lines in another adapter's format yield nothing.
+   */
+  readLog(lines: string[]): AgentEvent[];
 }

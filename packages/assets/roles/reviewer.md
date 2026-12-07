@@ -1,8 +1,6 @@
 ---
 id: reviewer
 title: Reviewer
-provider: claude
-model: opus
 allowed_tools: [Read, Write, Glob, Grep, "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"]
 template: review.md
 max_attempts: 3

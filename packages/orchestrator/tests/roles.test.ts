@@ -33,10 +33,9 @@ describe("pipelines", () => {
     expect(() => parsePipelineConfig(text)).not.toThrow();
   });
 
-  it("the smoke pipeline runs every role on a cheap model, with no gates and a brief", () => {
+  it("the smoke pipeline has no gates and a brief", () => {
     const smoke = parsePipelineConfig(readFileSync(join(PIPELINES_DIR, "smoke.yaml"), "utf8"));
 
-    expect(Object.keys(smoke.roles).sort()).toEqual([...ROLE_IDS].sort());
     expect(Object.values(smoke.gates).every((enabled) => !enabled)).toBe(true);
     expect(smoke.defaults.max_tasks).toBe(2);
     expect(smoke.brief).toBeTruthy();

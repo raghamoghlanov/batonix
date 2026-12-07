@@ -38,7 +38,7 @@ feedback and real runs will move items up or down.
 ## 0.3: More providers
 
 - [ ] A Codex CLI adapter (`codex exec --json`).
-- [ ] A Gemini CLI adapter (`gemini -p --output-format json`).
+- [x] An Antigravity CLI adapter (`agy --print --output-format stream-json`; the Gemini CLI became the Antigravity CLI).
 - [ ] A provider router: assign roles to providers in the pipeline yaml, and fall back to
       another provider when one hits its limit.
 - [ ] A Reviewer on a different provider from the Developer, not only a different model.

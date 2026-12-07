@@ -1,0 +1,11 @@
+# Pipeline of `pnpm fake` (apps/cli/scripts/fake.sh): the default settings, but every
+# role on Claude, since the fake agent stands in for `claude` only (the model does
+# not matter to it).
+
+defaults:
+  agent: claude/sonnet
+
+gates:
+  prd: true
+  arch: true
+  tasks: false

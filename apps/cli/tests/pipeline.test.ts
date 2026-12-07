@@ -22,7 +22,7 @@ writeFileSync(
   pipeline,
   [
     `workspace: ${workspace}`,
-    "defaults: { transient_retries: 0, max_tasks: 2 }",
+    "defaults: { agent: claude/sonnet, transient_retries: 0, max_tasks: 2 }",
     "gates: { prd: false, arch: false, tasks: false }",
     `brief: "${PIPELINE_BRIEF}"`,
   ].join("\n"),

@@ -1,8 +1,6 @@
 ---
 id: architect
 title: Architect
-provider: claude
-model: opus
 allowed_tools: [Read, Write, Edit, Glob, Grep]
 inputs: [docs/01-prd.md, docs/02-ux-spec.md, docs/03-data-model.md]
 outputs: [docs/04-architecture.md]

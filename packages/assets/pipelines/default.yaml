@@ -4,16 +4,26 @@
 # Where product repos are created (one folder per idea).
 workspace: ~/batonix-workspace
 
+# Which agent runs a role: "<provider>/<model>". Providers: claude, antigravity.
+# Only this file decides it; roles/<id>.md say what a role does, not who runs it.
+# Model ids: Claude takes aliases (opus, sonnet, haiku), `agy models` lists agy's.
+
 defaults:
+  agent: claude/sonnet # every role not listed under roles below
   max_attempts: 3 # validation failures before a stage is "blocked"
   timeout_minutes: 30 # per agent run
   transient_retries: 3 # crashes / network errors before "blocked"
   review_rounds: 3 # reviewer rejections of one task before it is "blocked"
   command_timeout_minutes: 10 # per install / check / test command of the product
 
-# Per-role overrides of roles/<id>.md frontmatter (provider, model, limits).
-# Later, e.g.:  designer: { provider: gemini }
-roles: {}
+# Per role: its own agent, and limits that replace those of roles/<id>.md.
+roles:
+  business-analyst: { agent: claude/opus }
+  architect: { agent: claude/opus }
+  tech-lead: { agent: claude/opus }
+  # Another vendor's model than the Developer's, so the review does not share its
+  # blind spots. To keep it on Claude: { agent: claude/opus }.
+  reviewer: { agent: antigravity/gemini-4-neon-high }
 
 # Human gates. false = auto-approve.
 gates:
@@ -23,6 +33,12 @@ gates:
 
 # Subscription budget: no new stage starts while a limit window is used past
 # this share (0..1); the pipeline pauses until the window resets. 1 = off.
+# five_hour and seven_day are Claude's windows. The Antigravity CLI has a pair
+# per model group: gemini (Gemini models) and other (Claude and GPT inside agy).
 budget:
   five_hour: 0.9
   seven_day: 0.8 # leaves a fifth of the week for your own work
+  antigravity_gemini_five_hour: 0.9
+  antigravity_gemini_seven_day: 0.8
+  antigravity_other_five_hour: 0.9
+  antigravity_other_seven_day: 0.8

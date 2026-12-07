@@ -86,7 +86,7 @@ export function stageBase(roleId: RoleId, key: string, state: BatonixStateT): St
     journal: new Journal(project),
     transientRetryLimit: loadPipelineConfig().defaults.transient_retries,
     feedback: state.feedback[roleId] || undefined,
-    who: `${adapter.id}/${role.model ?? "default"}`,
+    who: `${adapter.id}/${role.model}`,
     startedAt: Date.now(),
   };
 }

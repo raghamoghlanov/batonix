@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROLES_DIR } from "@batonix/assets";
 import type { ProviderId } from "@batonix/core/agent";
-import { loadPipelineConfig } from "@batonix/core/config";
+import { loadPipelineConfig, type PipelineConfig, roleAgent } from "@batonix/core/config";
 import { BatonixError } from "@batonix/core/errors";
 import { ROLE_IDS, type RoleId } from "@batonix/core/role-ids";
 import { parse as parseYamlString } from "yaml";
@@ -11,14 +11,14 @@ import { splitFrontmatter } from "../artifacts/frontmatter.ts";
 
 /**
  * A role is a markdown file in roles/: YAML frontmatter for the orchestrator,
- * the body is the instruction the agent receives as its system prompt.
- * pipelines/default.yaml may override provider/model/limits per role.
+ * the body is the instruction the agent receives as its system prompt. The file
+ * says what the role does; which agent runs it (provider and model) is only in
+ * the pipeline yaml, which may also change its limits. Strict, so a leftover
+ * `provider:` or `model:` is an error instead of a value nobody reads.
  */
-const RoleFrontmatter = z.object({
+const RoleFrontmatter = z.strictObject({
   id: z.enum(ROLE_IDS),
   title: z.string(),
-  provider: z.enum(["claude", "codex", "gemini"]),
-  model: z.string().optional(),
   allowed_tools: z.array(z.string()).default([]),
   inputs: z.array(z.string()).default([]),
   outputs: z.array(z.string()).default([]),
@@ -32,8 +32,9 @@ type RoleFrontmatter = z.infer<typeof RoleFrontmatter>;
 export interface RoleSpec {
   id: RoleId;
   title: string;
+  /** From the pipeline: `roles.<id>.agent`, else `defaults.agent`. */
   provider: ProviderId;
-  model?: string;
+  model: string;
   allowedTools: string[];
   inputs: string[];
   outputs: string[];
@@ -43,7 +44,7 @@ export interface RoleSpec {
   instructions: string;
 }
 
-export function loadRole(id: RoleId): RoleSpec {
+export function loadRole(id: RoleId, config = loadPipelineConfig()): RoleSpec {
   const file = join(ROLES_DIR, `${id}.md`);
   const { frontmatter, body } = requireFrontmatter(file, readRoleFile(file));
   const fm = parseFrontmatter(file, frontmatter);
@@ -52,7 +53,7 @@ export function loadRole(id: RoleId): RoleSpec {
     throw new BatonixError("Fatal", `${file} declares id "${fm.id}", expected "${id}"`);
   }
 
-  return withPipelineOverrides(fm, body);
+  return withPipelineSettings(fm, body, config);
 }
 
 function readRoleFile(file: string): string {
@@ -81,9 +82,13 @@ function parseFrontmatter(file: string, yaml: string): RoleFrontmatter {
   return parsed.data;
 }
 
-/** pipelines/default.yaml may override provider, model and limits per role. */
-function withPipelineOverrides(fm: RoleFrontmatter, instructions: string): RoleSpec {
-  const config = loadPipelineConfig();
+/** The pipeline picks the agent and may override the limits. */
+function withPipelineSettings(
+  fm: RoleFrontmatter,
+  instructions: string,
+  config: PipelineConfig,
+): RoleSpec {
+  const agent = roleAgent(config, fm.id);
   const override = config.roles[fm.id] ?? {};
   const timeoutMinutes =
     override.timeout_minutes ?? fm.timeout_minutes ?? config.defaults.timeout_minutes;
@@ -91,8 +96,8 @@ function withPipelineOverrides(fm: RoleFrontmatter, instructions: string): RoleS
   return {
     id: fm.id,
     title: fm.title,
-    provider: override.provider ?? fm.provider,
-    model: override.model ?? fm.model,
+    provider: agent.provider,
+    model: agent.model,
     allowedTools: fm.allowed_tools,
     inputs: fm.inputs,
     outputs: fm.outputs,

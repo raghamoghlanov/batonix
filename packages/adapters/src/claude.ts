@@ -1,20 +1,19 @@
-import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { appendFileSync } from "node:fs";
-import { createInterface } from "node:readline";
-import type { Readable } from "node:stream";
 import type {
-  AgentAdapter,
   AgentEvent,
   AgentTask,
   AgentUsage,
   DoctorCheck,
-  LimitWindow,
   TokenUsage,
 } from "@batonix/core/agent";
-import { childEnv, runCommand } from "@batonix/core/child-env";
-import { BatonixError } from "@batonix/core/errors";
-
-type RateLimitInfo = Extract<AgentEvent, { type: "rate_limit" }>;
+import { runCommand } from "@batonix/core/child-env";
+import {
+  type AgentStream,
+  CliAdapter,
+  type FailurePatterns,
+  type LimitWindows,
+  type RateLimitInfo,
+  type RunResult,
+} from "./cli-adapter.ts";
 
 interface ClaudeResult {
   type: "result";
@@ -38,33 +37,19 @@ interface ClaudeModelUsage {
   costUSD?: number;
 }
 
-/** What the stream told us before the process exited. */
-export interface StreamOutcome {
-  result?: ClaudeResult;
-  rateLimit?: RateLimitInfo;
-}
-
-/** A child process with stdout and stderr piped and stdin closed. */
-type AgentProcess = ChildProcessByStdio<null, Readable, Readable>;
-
-interface ProcessExit {
-  code: number | null;
-  signal: string | null;
-  error?: Error;
-}
-
 /**
  * Claude Code adapter: runs `claude -p` headless with stream-json output.
  * Uses the subscription login (OAuth), never an API key.
  */
-export class ClaudeAdapter implements AgentAdapter {
+export class ClaudeAdapter extends CliAdapter {
   readonly id = "claude" as const;
   readonly capabilities = { resume: true };
   readonly loginHint = "run `claude` in a terminal and do /login (Pro/Max subscription)";
-  private readonly bin: string;
+  protected readonly cliName = "claude";
+  protected readonly failurePatterns = CLAUDE_FAILURE_PATTERNS;
 
   constructor(bin = process.env.BATONIX_CLAUDE_BIN ?? "claude") {
-    this.bin = bin;
+    super(bin);
   }
 
   buildArgs(task: AgentTask): string[] {
@@ -108,65 +93,13 @@ export class ClaudeAdapter implements AgentAdapter {
     ];
   }
 
-  async *run(task: AgentTask): AsyncGenerator<AgentEvent> {
-    const child = spawn(this.bin, this.buildArgs(task), {
-      cwd: task.cwd,
-      env: childEnv(),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    const exited = waitForExit(child);
-    const stderr = collectStderr(child);
-    const timeout = killAfter(child, task.timeoutMs);
-    const outcome: StreamOutcome = {};
-
-    try {
-      yield* readEvents(child, task.logFile, outcome);
-    } finally {
-      timeout.cancel();
-    }
-
-    yield this.finalEvent(task, await exited, timeout.fired(), outcome, stderr());
+  /** Claude Code has no command that lists its models, and it takes aliases like "opus". */
+  async listModels(): Promise<undefined> {
+    return undefined;
   }
 
-  /** Every run ends with exactly one `done` or `error` event. */
-  private finalEvent(
-    task: AgentTask,
-    exit: ProcessExit,
-    timedOut: boolean,
-    outcome: StreamOutcome,
-    stderr: string,
-  ): AgentEvent {
-    if (exit.error) return errorEvent(this.spawnFailure(exit.error));
-    if (timedOut) return errorEvent(timeoutError(task.timeoutMs));
-
-    const result = outcome.result;
-    const usage = runUsage(outcome);
-
-    if (result && !result.is_error && result.subtype === "success") {
-      return { type: "done", summary: result.result ?? "", durationMs: result.duration_ms, usage };
-    }
-
-    return errorEvent(
-      classifyClaudeFailure({
-        resultText: result?.result ?? result?.subtype,
-        stderr,
-        exitCode: exit.code,
-        signal: exit.signal,
-        rateLimit: outcome.rateLimit,
-        loginHint: this.loginHint,
-      }),
-      usage,
-    );
-  }
-
-  private spawnFailure(error: Error): BatonixError {
-    const notFound = (error as NodeJS.ErrnoException).code === "ENOENT";
-
-    return new BatonixError(
-      "Fatal",
-      notFound ? `claude CLI not found (${this.bin})` : error.message,
-    );
+  protected newStream(): ClaudeStream {
+    return new ClaudeStream();
   }
 }
 
@@ -188,94 +121,55 @@ function toolArgs(task: AgentTask): string[] {
   return ["--tools", baseTools.join(","), "--allowedTools", task.allowedTools.join(",")];
 }
 
-// --- Process plumbing ---------------------------------------------------------
-
-function waitForExit(child: AgentProcess): Promise<ProcessExit> {
-  return new Promise((resolve) => {
-    child.once("error", (error) => resolve({ code: null, signal: null, error }));
-    child.once("close", (code, signal) => resolve({ code, signal }));
-  });
-}
-
-/** Returns a function that gives everything written to stderr so far. */
-function collectStderr(child: AgentProcess): () => string {
-  let text = "";
-
-  child.stderr.on("data", (chunk: Buffer) => {
-    text += chunk.toString();
-  });
-
-  return () => text;
-}
-
-function killAfter(child: AgentProcess, ms: number) {
-  let fired = false;
-
-  const timer = setTimeout(() => {
-    fired = true;
-    child.kill("SIGTERM");
-  }, ms);
-
-  return { cancel: () => clearTimeout(timer), fired: () => fired };
-}
+// --- Stream -------------------------------------------------------------------
 
 /**
- * Reads stream-json lines, logs them raw and yields normalized events.
- * The final `result` line and the last rate-limit event are kept in `outcome`.
+ * Translates `claude` stream-json lines into normalized events. The final
+ * `result` line and the last rate-limit event are kept for the end of the run.
  */
-async function* readEvents(
-  child: AgentProcess,
-  logFile: string | undefined,
-  outcome: StreamOutcome,
-): AsyncGenerator<AgentEvent> {
-  for await (const line of createInterface({ input: child.stdout })) {
-    if (!line.trim()) continue;
+export class ClaudeStream implements AgentStream {
+  rateLimit?: RateLimitInfo;
+  private resultRecord?: ClaudeResult;
 
-    if (logFile) appendFileSync(logFile, `${line}\n`);
+  read(record: Record<string, unknown>): AgentEvent[] {
+    if (this.isResult(record)) {
+      this.resultRecord = record as unknown as ClaudeResult;
 
-    const record = parseJsonLine(line);
-
-    if (!record) continue;
-
-    if (record.type === "result") {
-      outcome.result = record as unknown as ClaudeResult;
-      continue;
+      return [];
     }
 
-    for (const event of parseClaudeEvent(record)) {
-      if (event.type === "rate_limit") outcome.rateLimit = event;
+    const events = parseClaudeEvent(record);
 
-      yield event;
+    for (const event of events) {
+      if (event.type === "rate_limit") this.rateLimit = event;
     }
+
+    return events;
   }
-}
 
-function parseJsonLine(line: string): Record<string, unknown> | undefined {
-  try {
-    return JSON.parse(line) as Record<string, unknown>;
-  } catch {
-    return undefined;
+  isResult(record: Record<string, unknown>): boolean {
+    return record.type === "result";
   }
-}
 
-function errorEvent(error: BatonixError, usage?: AgentUsage): AgentEvent {
-  return { type: "error", error, usage };
-}
+  result(limits?: LimitWindows): RunResult | undefined {
+    const result = this.resultRecord;
 
-function timeoutError(timeoutMs: number): BatonixError {
-  return new BatonixError("Transient", `timeout ${Math.round(timeoutMs / 60000)} min`, {
-    code: "timeout",
-  });
+    if (!result) return undefined;
+
+    const ok = !result.is_error && result.subtype === "success";
+
+    return {
+      ok,
+      text: result.result ?? (ok ? "" : result.subtype),
+      usage: runUsage(result, limits),
+    };
+  }
 }
 
 // --- Usage --------------------------------------------------------------------
 
-/** Tokens, cost and limits of this run, from the final `result` line and the last limit event. */
-export function runUsage(outcome: StreamOutcome): AgentUsage | undefined {
-  const result = outcome.result;
-
-  if (!result) return undefined;
-
+/** Tokens and cost of this run from the `result` line, with the run's limit windows. */
+function runUsage(result: ClaudeResult, limits?: LimitWindows): AgentUsage {
   const perModel = result.model_usage_since_last_result ?? result.modelUsage ?? {};
 
   return {
@@ -284,7 +178,7 @@ export function runUsage(outcome: StreamOutcome): AgentUsage | undefined {
     ),
     turns: result.num_turns,
     durationMs: result.duration_ms,
-    limits: outcome.rateLimit?.windows,
+    limits,
   };
 }
 
@@ -331,7 +225,7 @@ function rateLimitEvent(record: Record<string, unknown>): AgentEvent {
 }
 
 /** `unifiedWindows`: { five_hour: { utilization, resetsAt }, seven_day: { … } }. */
-function limitWindows(raw: unknown): Record<string, LimitWindow> | undefined {
+function limitWindows(raw: unknown): LimitWindows | undefined {
   if (!raw || typeof raw !== "object") return undefined;
 
   const windows = Object.entries(raw as Record<string, Record<string, unknown>>).flatMap(
@@ -382,57 +276,11 @@ function describeToolInput(input: unknown): string | undefined {
 
 // --- Failure classification ---------------------------------------------------
 
-export interface ClaudeFailure {
-  resultText?: string;
-  stderr: string;
-  exitCode: number | null;
-  signal?: string | null;
-  rateLimit?: RateLimitInfo;
-  loginHint?: string;
-}
-
-const RATE_LIMIT_TEXT = /usage limit|rate limit|limit reached|limit will reset|\b429\b/;
-
-const LOGIN_TEXT =
-  /\/login|not logged in|please log in|oauth token|invalid api key|authentication_error|\b401\b/;
-
-const SESSION_NOT_FOUND_TEXT = /no conversation found|session .*not found/;
-
-const BAD_OPTIONS_TEXT = /unknown option|invalid model|not a valid model|error: option/;
-
-/** Maps a failed Claude Code run onto the orchestrator's error classes. */
-export function classifyClaudeFailure(f: ClaudeFailure): BatonixError {
-  const text = `${f.resultText ?? ""}\n${f.stderr}`.toLowerCase();
-
-  if (f.rateLimit?.status === "rejected" || RATE_LIMIT_TEXT.test(text)) {
-    return new BatonixError("RateLimit", "subscription limit reached", {
-      resetsAt: f.rateLimit?.resetsAt,
-    });
-  }
-
-  if (LOGIN_TEXT.test(text)) {
-    return new BatonixError("AuthExpired", "the agent needs to log in again", {
-      hint: f.loginHint,
-    });
-  }
-
-  if (SESSION_NOT_FOUND_TEXT.test(text)) {
-    return new BatonixError("Transient", "agent session not found", { code: "session_not_found" });
-  }
-
-  if (BAD_OPTIONS_TEXT.test(text)) {
-    return new BatonixError("Fatal", `invalid claude launch options: ${shortFailure(f)}`);
-  }
-
-  // Crashes, overload, network errors and anything unrecognized: bounded retries.
-  return new BatonixError("Transient", shortFailure(f), {
-    code: f.signal ? `signal_${f.signal}` : undefined,
-  });
-}
-
-/** The last lines of the error output, or the exit code when there is none. */
-function shortFailure(f: ClaudeFailure): string {
-  const text = `${f.resultText ?? ""}\n${f.stderr}`.trim();
-
-  return text.split("\n").slice(-3).join(" ").slice(0, 300) || `exit ${f.exitCode}`;
-}
+/** What Claude Code's error texts mean; see `classifyCliFailure`. */
+export const CLAUDE_FAILURE_PATTERNS: FailurePatterns = {
+  rateLimit: /usage limit|rate limit|limit reached|limit will reset|\b429\b/,
+  login:
+    /\/login|not logged in|please log in|oauth token|invalid api key|authentication_error|\b401\b/,
+  sessionNotFound: /no conversation found|session .*not found/,
+  badOptions: /unknown option|invalid model|not a valid model|error: option/,
+};

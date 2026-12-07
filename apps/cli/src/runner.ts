@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createInterface, type Interface } from "node:readline/promises";
 import { BatonixError, formatResetTime } from "@batonix/core/errors";
 import { bold, cyan, dim, green, progress, red, yellow } from "@batonix/core/progress";
+import { assertRoleAgents } from "@batonix/orchestrator/agent-check";
 import { openGraph } from "@batonix/orchestrator/graph";
 import type {
   GateAnswer,
@@ -42,6 +43,8 @@ export async function inspect(project: Project) {
  * terminal (gates ask a/e/r/q); otherwise prints what to run next and exits.
  */
 export async function drive(project: Project, input: GraphInput): Promise<void> {
+  await assertRoleAgents();
+
   let next: GraphInput | undefined = input;
 
   while (next !== undefined) {

@@ -67,10 +67,10 @@ Layers, top to bottom:
  packages/orchestrator/src/nodes/ ─── what each node does (stage runner, role and task stages, gates, pause)
       │
       ▼
- packages/adapters/src/claude.ts ──── starts `claude -p …` as a child process
+ packages/adapters/src/<id>.ts ───── starts `claude -p …` or `agy --print …` as a child process
       │
       ▼
- Claude Code (on a subscription) writes files in the product repo
+ Claude Code or the Antigravity CLI (on a subscription) writes files in the product repo
 ```
 
 The main idea: **the graph sets the order of work**, **what an agent does** is described in
@@ -125,10 +125,10 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `apps/cli/src/cli.ts` | Entry point of the `batonix` command. Defines the commands (commander) and calls `runner.ts`. |
 | `apps/cli/src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
 | `apps/cli/src/version.ts` | `BATONIX_VERSION`, imported from `package.json` (inlined into the bundle at build time). |
-| `packages/core/src/config.ts` | Reads `pipelines/default.yaml` from `@batonix/assets` (or `$BATONIX_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, per-role overrides, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml. |
+| `packages/core/src/config.ts` | Reads `pipelines/default.yaml` from `@batonix/assets` (or `$BATONIX_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, the agent of every role (`defaults.agent`, `roles.<id>.agent`) and its limits, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml (`Fatal` with every problem); `parseAgentRef` reads `"<provider>/<model>"`; `roleAgent` picks a role's agent. |
 | `packages/core/src/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `BatonixError`. |
 | `packages/core/src/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
-| `packages/core/src/agent.ts` | The shared `AgentAdapter` interface every provider implements, and its event and usage types. |
+| `packages/core/src/agent.ts` | The provider ids (`PROVIDER_IDS`), the shared `AgentAdapter` interface every provider implements, and its event and usage types. |
 | `packages/core/src/child-env.ts` | Strips API keys from the environment of every child process; a command-running helper. |
 | `packages/core/src/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻ Σ). |
 | `packages/assets/src/index.ts` | `ASSETS_ROOT` and the paths `ROLES_DIR`, `TEMPLATES_DIR`, `PIPELINES_DIR`, `DEFAULT_PIPELINE`. |
@@ -141,7 +141,8 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/orchestrator/src/nodes/merge-task-node.ts` | End of a round: merges the task branch and removes the worktree. |
 | `packages/orchestrator/src/nodes/gate-node.ts` | The gate node: waits for approve / reject. |
 | `packages/orchestrator/src/nodes/pause-node.ts` | The pause node: waits for a human after a rate limit, expired login or block. |
-| `packages/orchestrator/src/roles/roles.ts` | Loads `roles/<id>.md`: frontmatter + instruction text. |
+| `packages/orchestrator/src/roles/roles.ts` | Loads `roles/<id>.md` (frontmatter + instruction text) and adds the agent and limits from the pipeline. |
+| `packages/orchestrator/src/roles/agent-check.ts` | Checks every role's agent before the graph runs (`assertRoleAgents`); `checkRoleAgents` and `usedProviders` for `batonix doctor`. |
 | `packages/orchestrator/src/roles/prompts.ts` | Builds the task text for each agent run. |
 | `packages/orchestrator/src/artifacts/validate.ts` | Checks that an agent's document matches its template. |
 | `packages/orchestrator/src/artifacts/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
@@ -149,7 +150,11 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/orchestrator/src/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
 | `packages/orchestrator/src/budget.ts` | The subscription budget: which limit window is used past its threshold. |
 | `packages/orchestrator/src/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `batonix cost`. |
-| `packages/adapters/src/claude.ts` | The Claude Code implementation. |
+| `packages/adapters/src/cli-adapter.ts` | `CliAdapter`, the base class of every adapter that runs an agent CLI headless: the shared `run()` and `readLog()`, the `AgentStream` interface each CLI implements, and `classifyCliFailure`. |
+| `packages/adapters/src/claude.ts` | The Claude Code implementation: command line, `ClaudeStream`, error patterns. |
+| `packages/adapters/src/antigravity.ts` | The Antigravity CLI (`agy`) implementation: command line and permission rules, `AntigravityStream`, error patterns. |
+| `packages/adapters/src/antigravity-account.ts` | What `agy` tells about the account for free: its models (`agy models`) and quota (`agy usage --json`). |
+| `packages/adapters/src/process.ts` | Process plumbing under `CliAdapter`: spawn, JSON lines, timeout, exit. |
 | `packages/adapters/src/registry.ts` | Map of "provider id → adapter". |
 | `packages/workspace/src/project.ts` | Creating and finding product repos. |
 | `packages/workspace/src/git.ts` | git wrappers: commit, reset, HEAD, branches, changed files. |
@@ -186,6 +191,10 @@ graph TD
   cli --> project[workspace/project.ts]
   cli --> journal[workspace/journal.ts]
   cli --> registry[adapters/registry.ts]
+  cli --> agentcheck[orchestrator/roles/agent-check.ts]
+  runner --> agentcheck
+  agentcheck --> roles
+  agentcheck --> registry
   runner --> graphts[orchestrator/graph/graph.ts]
   graphts --> rolenode[orchestrator/nodes/role-node.ts]
   graphts --> tasknodes[orchestrator/nodes/task-role-nodes.ts]
@@ -220,7 +229,15 @@ graph TD
   gatenode --> git
   pausenode --> journal
   registry --> claude[adapters/claude.ts]
-  claude --> env[core/child-env.ts]
+  registry --> antigravity[adapters/antigravity.ts]
+  claude --> cliadapter[adapters/cli-adapter.ts]
+  antigravity --> cliadapter
+  antigravity --> account[adapters/antigravity-account.ts]
+  cliadapter --> process[adapters/process.ts]
+  account --> env
+  process --> env[core/child-env.ts]
+  claude --> env
+  antigravity --> env
   commands --> env
   roles --> config[core/config.ts]
   roles --> assets[assets/index.ts]
@@ -618,7 +635,7 @@ skipped. That matters because LangGraph reruns a node that was interrupted.
 ```markdown
 ---
 id: business-analyst
-model: opus
+title: Business Analyst
 allowed_tools: [Read, Write, Edit, Glob, Grep]
 inputs: [docs/00-idea.md]
 outputs: [docs/01-prd.md]
@@ -628,13 +645,42 @@ template: prd.md
 …instructions for the agent…
 ```
 
-- The frontmatter (between the `---` lines) is checked with a zod schema; `id` must match
-  the file name.
-- Overrides from `pipelines/default.yaml` → `roles:` are applied on top (for example a
-  different model).
+- The frontmatter (between the `---` lines) is checked with a strict zod schema; `id` must
+  match the file name, and a key it does not know (such as a leftover `provider:` or
+  `model:`) is an error.
+- **The file says what the role does; the pipeline says who runs it.** The role file has
+  no provider or model. `withPipelineSettings` takes the agent from the pipeline yaml
+  (`roleAgent`: `roles.<id>.agent`, else `defaults.agent`) and its `max_attempts` /
+  `timeout_minutes` from `roles.<id>`, then the role file, then `defaults`. So which agent
+  runs a role is written in exactly one place per pipeline and cannot drift between files.
+- An agent is one value, `"<provider>/<model>"` (`claude/opus`,
+  `antigravity/gemini-4-neon-high`): provider and model always come together, so no
+  pipeline can change one and inherit the other. `provider` is one of `PROVIDER_IDS`;
+  `model` is that provider's model id. The `roles.<id>` schema is strict too: an old
+  `provider:` or `model:` key there is an error.
+- The default pipeline runs the Reviewer on `antigravity/gemini-4-neon-high`, so it
+  reviews code written by a Claude model with another vendor's model.
 - The frontmatter is cut off with `splitFrontmatter` from `frontmatter.ts`.
 - The text after the frontmatter becomes `instructions`, which the agent receives as an
-  addition to its system prompt (`--append-system-prompt`).
+  addition to its system prompt (Claude: `--append-system-prompt`; the Antigravity CLI has
+  no such flag, so they open the first prompt of its conversation).
+- `loadRole(id, config)` takes the pipeline as an argument (by default the loaded one),
+  so tests and `agent-check.ts` can resolve roles against any pipeline.
+
+### roles/agent-check.ts
+
+Before the graph runs, every role's agent is checked, so a wrong pipeline fails in the
+first second instead of when that role's stage comes up, maybe an hour into the run.
+`checkRoleAgents()` resolves each role and asks its adapter for `listModels()` once per
+provider. A provider that is not connected, a CLI that should list its models but cannot
+(a missing or signed-out `agy`; the adapter's `loginHint` is added to the message), an
+empty model list, or a model the list does not have becomes the role's `problem`; a CLI
+without a list (Claude, which takes aliases like `opus`) passes any model. So with the
+default pipeline a signed-out `agy` stops `batonix run` at once, even though every other
+role runs on Claude; a pipeline that gives no role to `antigravity` never calls `agy`.
+`assertRoleAgents()` throws one `Fatal` naming every such role; `batonix run` calls it
+before it creates the product repo, and `drive()` before every graph run.
+`usedProviders()` lists the providers the roles run on.
 
 ### role-ids.ts (`@batonix/core`)
 
@@ -802,7 +848,7 @@ Opens the graph, calls `getState` and returns:
 
 ### drive(project, input)
 
-The main loop:
+First `assertRoleAgents()` (section 5, `roles/agent-check.ts`), then the main loop:
 
 ```ts
 let next = input;
@@ -854,10 +900,10 @@ function defined further down
 | `batonix reject [project] -m "…"` | The same with `decision: "reject"` and the comment. |
 | `batonix resume [project]` | Looks at `inspect()` and picks a case (see below). |
 | `batonix abort [project]` | Only for a pause or block: `Command({ resume: { action: "abort" } })`. |
-| `batonix logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.batonix/runs/<stage>.jsonl` (Claude's raw output) and prints the tool calls and text. |
+| `batonix logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.batonix/runs/<stage>.jsonl` (the agent CLI's raw output), has the adapter whose format it is replay it (`readLog`) and prints the sessions, tool calls, text and results. |
 | `batonix cost [project]` | Reads `.batonix/usage.jsonl` and prints `costReport()`: tables by stage, by task and by model (runs, turns, input, cache read / write, output, API $), the total and the last limit windows seen. |
 | `batonix list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
-| `batonix doctor` | Calls `doctor()` on every adapter: CLI installed, no API key set. |
+| `batonix doctor` | Calls `doctor()` on every adapter: CLI installed, signed in (`agy`), no API key set. Only the providers some role uses can fail the check; the others are shown as "no role uses it". Then lists every role with its agent and `checkRoleAgents()`'s verdict. |
 
 `resume` handles four cases:
 
@@ -874,7 +920,8 @@ console.log("Pipeline already finished.");
 ```
 
 `status` is built from small line builders (`stageLine`, `gateLine`, `tasksLine`, `whereStoppedLine`), and
-`logs` turns each raw stream-json record into readable lines (`describeLogRecord`).
+`logs` asks each adapter in turn to replay the log (`readLogEvents`: the first one that
+recognizes the lines wins) and turns the events into readable lines (`describeLogEvent`).
 
 `[project]` is always optional: `resolveProject()` looks for it as a path, as a name in the
 workspace and in the current folder; if the workspace has a single project, it takes that one.
@@ -892,14 +939,25 @@ The contract lives in `@batonix/core`, not next to the adapters, so `workspace` 
 in `packages/adapters/src/<id>.ts`.
 
 ```ts
+const PROVIDER_IDS = ["claude", "antigravity", "codex"] as const;
+
 interface AgentAdapter {
-  id: "claude" | "codex" | "gemini";
+  id: ProviderId;                       // one of PROVIDER_IDS
   capabilities: { resume: boolean };   // can it continue a session
   loginHint: string;                    // what to tell the human when the login expired
   doctor(): Promise<DoctorCheck[]>;
+  listModels(): Promise<string[] | undefined>; // model ids, checked before a run
   run(task: AgentTask): AsyncIterable<AgentEvent>;
+  readLog(lines: string[]): AgentEvent[]; // replays a raw log, for `batonix logs`
 }
 ```
+
+The `agent` values of the pipeline yaml (`"<provider>/<model>"`) take their provider list
+from `PROVIDER_IDS`. `listModels()` returns `undefined` when the CLI cannot list its
+models (Claude) and throws when it should but cannot. The Antigravity adapter first asks
+`signInProblem()` (`antigravity-account.ts`) (the free `agy usage --json`: a missing binary, or no readable quota =
+not signed in, thrown as `AuthExpired` with the login hint), since a signed-out
+`agy models` may still answer, and only then reads `agy models`, once per process.
 
 `run()` receives an `AgentTask` (folder, task, role instructions, model, tools, timeout,
 session id, `resume`, extra readable folders) and yields a stream of **normalized events**:
@@ -907,8 +965,67 @@ session id, `resume`, extra readable folders) and yields a stream of **normalize
 events and does not know which CLI is underneath. `rate_limit` carries the limit `windows`
 (`five_hour`, `seven_day`: share used and reset time); `done` and `error` carry the run's
 `usage` (`AgentUsage`: tokens and API-equivalent `$` per model, turns, time, the last limit
-windows), **for this run only**, not for the whole session it continued. `readableDirs` become `--add-dir <dir>` for
-Claude: a task stage works in a worktree but reads the templates in the product's `.batonix/`.
+windows), **for this run only**, not for the whole session it continued. `readableDirs` are
+the folders outside `cwd` the agent may read (`--add-dir <dir>` for Claude, a
+`read_file(<dir>)` rule for `agy`): a task stage works in a worktree but reads the templates
+in the product's `.batonix/`.
+
+`AgentTask.sessionId` is the id to resume. Claude takes it up front; `agy` picks its own
+conversation id, which its `session` event reports. Either way the stage runner stores the
+id of the first `session` event in the journal (`markSessionStarted`) and passes it back
+with `resume: true`.
+
+### cli-adapter.ts: what every CLI adapter shares
+
+Both adapters extend `CliAdapter`, so they have the same parts and differ only where their
+CLIs differ. An adapter gives:
+
+- `buildArgs(task)`: the command line;
+- `newStream(model?)`: a fresh `AgentStream` that reads one run's stream-json lines:
+  `read(record)` turns a line into normalized events, `isResult(record)` says whether the
+  line is the run's final result, `result(limits)` gives that result as a `RunResult`
+  (`ok`, the reply or what went wrong, the run's `usage`), and `rateLimit` holds the last
+  rate-limit event when the CLI sends them;
+- `failurePatterns`: which error texts mean a used-up limit, an expired login, an unknown
+  session or bad launch options;
+- `limitsAfterRun()` when the limit windows must be asked for after the run (`agy`);
+  otherwise the windows of the stream's last rate-limit event are used (Claude);
+- `doctor()` and `listModels()`.
+
+`run()` is the same for all of them:
+
+1. Starts the CLI with `spawnAgent` (an environment without API keys), and sets up
+   `waitForExit`, `collectStderr` and `killAfter` (the timeout) from `process.ts`.
+2. `readJsonLines` appends every stdout line to `.batonix/runs/<role>.jsonl`, and the
+   stream turns each JSON line into events, which are yielded as they come.
+3. After exit the limit windows are read (`limitsAfterRun()` or the stream's last
+   rate-limit event).
+4. `finalEvent` turns what is known into exactly one last event: spawn failure → `Fatal`
+   (`<cli> CLI not found` for a missing binary), timeout → `Transient(timeout)`, an `ok`
+   result with exit code 0 → `done` with the reply, anything else → `classifyCliFailure()`
+   over the result's text and stderr: a `rejected` rate-limit event or the `rateLimit`
+   pattern → `RateLimit` (reset at the event's `resetsAt`, else at the earliest used-up
+   window); `login` → `AuthExpired` with the adapter's `loginHint`; `sessionNotFound` →
+   `Transient(session_not_found)`; `badOptions` → `Fatal`; the rest → `Transient`. Both
+   `done` and `error` carry the result's `usage`.
+
+`readLog()` replays a stage log through a fresh stream: each line's events, and for each
+result line a `done` or `error`. Lines in another adapter's format yield nothing, which is
+how `batonix logs` finds the adapter that wrote a log.
+
+Agent CLIs also speak ACP (Agent Client Protocol: `agy acp`; Claude Code only through the
+separate Agent SDK based `claude-agent-acp`), but ACP does not carry what Batonix relies on
+(per-run tokens, limit windows, a session id chosen up front), so adapters run the CLIs'
+own headless modes. An ACP-based adapter would be a second base class next to `CliAdapter`
+with the same `AgentStream`.
+
+### process.ts: process plumbing
+
+`spawnAgent` (stdin closed, `childEnv()`), `waitForExit`, `collectStderr`, `killAfter` (the
+timeout, `SIGTERM`), `readJsonLines` (stdout line by line, every line appended raw to the
+stage log, JSON records yielded), `parseJsonLine`, `asRecord`, `errorEvent`,
+`timeoutError`, `spawnFailure` (missing binary → `Fatal`) and `lastLines` (the short error
+text).
 
 ### claude.ts: the Claude Code implementation
 
@@ -928,33 +1045,76 @@ claude -p "<task>"
 `--session-id` lets us **choose the session id up front**, so resuming does not depend on
 parsing anything from the output: the id is already in the journal.
 
-`run()`:
+`ClaudeStream` reads the lines with `parseClaudeEvent()` (`system/init` → `session`,
+`tool_use` → `tool`, `text` → `text`, `rate_limit_event` → `rate_limit` with its `windows`)
+and keeps the final `result` line and the last rate-limit event. Its `result()` is `ok`
+for `subtype: "success"` without `is_error`; the usage is the per-model tokens and `$`
+from the result's `model_usage_since_last_result` (this run only; the result's
+`total_cost_usd` and `modelUsage` are session totals that grow with every `--resume`, used
+only when the per-run field is missing), `num_turns`, `duration_ms`, and the windows of the
+last rate-limit event. `CLAUDE_FAILURE_PATTERNS` holds Claude's error texts (usage limit,
+`/login`, `No conversation found`, unknown options or model).
 
-1. Starts `claude` as a child process with an environment without API keys (`childEnv()`),
-   and sets up `waitForExit`, `collectStderr` and `killAfter` (the timeout).
-2. `readEvents` reads stdout line by line, appends every line to
-   `.batonix/runs/<role>.jsonl`, and yields events from `parseClaudeEvent()`
-   (`system/init` → `session`, `tool_use` → `tool`, `rate_limit_event` → `rate_limit`).
-   The final `result` line and the last rate-limit event are kept in a `StreamOutcome`.
-3. `finalEvent` turns the outcome into exactly one last event: spawn failure → `Fatal`,
-   timeout → `Transient(timeout)`, a successful `result` → `done`, anything else →
-   `classifyClaudeFailure()`, which matches the error text against named patterns
-   (`RATE_LIMIT_TEXT`, `LOGIN_TEXT`, `SESSION_NOT_FOUND_TEXT`, `BAD_OPTIONS_TEXT`) and the
-   last rate-limit event. Both `done` and `error` get `runUsage(outcome)`: the per-model
-   tokens and `$` from the result's `model_usage_since_last_result` (this run only; the
-   result's `total_cost_usd` and `modelUsage` are session totals that grow with every
-   `--resume`, used only when the per-run field is missing), `num_turns`, `duration_ms`, and
-   the windows of the last rate-limit event.
+### antigravity.ts: the Antigravity CLI implementation
+
+The Antigravity CLI (`agy`, formerly the Gemini CLI) runs on the Google account login.
+`BATONIX_ANTIGRAVITY_BIN` replaces the `agy` binary. `buildArgs()` builds the command:
+
+```
+agy --print "<role instructions>\n\n---\n\n<task>"   # resumed runs send only the task
+  --output-format stream-json      # init, step_update and result events, one per line
+  --mode accept-edits              # workspace edits go through, anything else that asks is denied
+  --disable-slash-commands         # a prompt is never read as /command or skill
+  --settings '{"permissions":{"allow":[…],"deny":[…]}}'   # for this run only, never saved
+  --model gemini-4-neon-high       # if the role sets one (`agy models` lists the ids)
+  --conversation <id>              # only when resuming
+```
+
+`promptText` puts the role instructions first in a new conversation, since `agy` has no
+system-prompt flag. `permissionRules` translates the role's Claude-style `allowed_tools`:
+reading and searching the workspace needs no rule; without `Write`/`Edit` it denies
+`write_file(*)`, without any `Bash` entry `command(*)`, without `WebFetch`/`WebSearch`
+`read_url(*)`. `Bash` allows `command(*)`, a pattern such as `Bash(git diff:*)` the prefix
+rule `command(git diff)`; any other command would need an approval a headless run cannot
+get, so `agy` denies it. Each `readableDirs` entry becomes `read_file(<dir>)`. An empty
+tool list sets no limits, as with Claude.
+
+`AntigravityStream` reads the JSON lines: `init` → `session` (the conversation id and
+model), the first `step_update` of a `tool` step → `tool` (`tool_name`, and the path or
+command from `tool_info.parameters`), the `text_delta`s of an `agent_response` step are
+joined and reported as one `text` once the step is done. The `result` event is kept. Its
+`result()` is `ok` for `status: "SUCCESS"` without a `finished_reason` (otherwise the
+reason and error are the failure text); the usage is input, output plus
+thinking tokens and cache reads under the model of the `init` event (or the task's model),
+`num_turns`, `duration_seconds`, and the quota windows. `agy` reports no price, so
+`costUsd` is 0.
+
+After a run `limitsAfterRun()` calls `readQuota` (`antigravity-account.ts`): `agy usage
+--json` answers without an agent turn and spends no quota. agy splits the quota into model groups, each with a 5-hour and a
+weekly bucket: `gemini-5h`, `gemini-weekly` for Gemini models, `3p-5h`, `3p-weekly`
+("third-party": Claude and GPT inside agy). `parseQuota` turns each bucket into a limit
+window named like Claude's with the provider and group in front:
+`antigravity_gemini_five_hour`, `antigravity_gemini_seven_day`,
+`antigravity_other_five_hour`, `antigravity_other_seven_day`, with
+`utilization = 1 − remaining_fraction`. The prefix keeps them apart from Claude's own
+`five_hour` / `seven_day`; a bucket agy adds later keeps its id
+(`antigravity_<id>`).
+
+`AGY_FAILURE_PATTERNS` matches the result's error and stderr (where `agy` writes an
+`AGY_ERROR: {…}` line): `usage limit reached`, `RESOURCE_EXHAUSTED`, 429 … → `RateLimit`,
+reset at the earliest used-up quota window; `conversation "<id>" not found` →
+`Transient(session_not_found)`; unknown flags or model → `Fatal`.
 
 ### registry.ts
 
-`{ claude: new ClaudeAdapter() }`. `getAdapter("codex")` currently throws `Fatal`
-"provider is not connected yet".
+`{ claude: new ClaudeAdapter(), antigravity: new AntigravityAdapter() }`.
+`getAdapter("codex")` currently throws `Fatal` "provider is not connected yet".
 
 ### child-env.ts (`@batonix/core`)
 
 Used by the adapters and by `workspace/product-commands.ts`: every child process Batonix
-starts gets this environment. `childEnv()` removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and similar. If such a key were in
+starts gets this environment. `childEnv()` removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, `GOOGLE_API_KEY` and similar. If such a key were in
 the environment, the CLI would switch from the subscription to pay-per-use API billing; we
 never allow that.
 
@@ -1141,7 +1301,7 @@ CLAUDE.md -> AGENTS.md     so Claude Code reads them automatically
   journal.json             stage journal (resume in the middle of a stage)
   usage.jsonl              usage ledger: tokens, API $ and limits per agent run (batonix cost)
   templates/*.md           document templates (layer 3)
-  runs/<stage>.jsonl       Claude's raw output, for batonix logs (T-003-developer.jsonl …)
+  runs/<stage>.jsonl       the agent CLI's raw output, for batonix logs (T-003-developer.jsonl …)
 ```
 
 Next to it, `<name>.worktrees/T-NNN/` holds the worktree of the task in progress (removed
@@ -1169,7 +1329,7 @@ packages/assets/
   roles/<id>.md            one role each: frontmatter + instructions (layer 2)
   templates/AGENTS.md      copied into every product repo
   templates/*.md           prd, ux-spec, data-model, architecture, task, review
-  pipelines/default.yaml   workspace, limits, gates, budget, per-role overrides
+  pipelines/default.yaml   workspace, limits, gates, budget, the agent of every role
 package.json, pnpm-workspace.yaml, turbo.json, biome.json   the workspace (section 16)
 ```
 
@@ -1221,6 +1381,14 @@ end-to-end tests replace the agent CLI:
 - Every successful run reports the same usage (0.25 API-$, 3 turns, 100 output tokens) and
   limit windows (5h 10%, 7d 20%), so tests can count.
 
+The fake stands in for `claude` only. The Antigravity adapter is covered by
+`packages/adapters/tests/antigravity-adapter.test.ts`, which replays the events of a
+recorded real `agy` run and checks the command line, the permission rules, the quota
+windows and the failure classes. The shared `CliAdapter.run()` (log file, timeout, missing
+binary, exit code, failure classes, `readLog`) is covered by
+`packages/adapters/tests/cli-adapter.test.ts` with a small test stream and a shell script
+standing in for the CLI.
+
 `apps/cli/tests/pipeline.test.ts` runs the real graph, runner, SQLite, git and worktrees with it:
 
 | Scenario | What it proves |
@@ -1240,7 +1408,12 @@ instead of waiting through the backoff. The whole file runs in a few seconds.
 
 To run the flow by hand with the fake, `pnpm fake` calls `apps/cli/scripts/fake.sh`.
 It sets `BATONIX_CLAUDE_BIN`, a separate workspace (`$TMPDIR/batonix-fake-ws` unless
-`BATONIX_WORKSPACE` is set) and `FAKE_CLAUDE_STATE` inside it. Without arguments, or with an
+`BATONIX_WORKSPACE` is set), `FAKE_CLAUDE_STATE` inside it, and `BATONIX_PIPELINE` to
+`apps/cli/scripts/fake.yaml`: the default settings with `defaults.agent: claude/sonnet`
+and no role agents, so every role runs on the fake `claude` (there is no fake `agy`). The
+end-to-end tests write their own pipeline the same way. `apps/cli/tests/pipelines.test.ts`
+checks every pipeline in the repo: each gives every role an agent, the default one runs
+the Reviewer on Gemini, smoke stays on cheap models, fake stays on Claude. Without arguments, or with an
 idea file, it starts a new project `fake-HHMMSS` with fresh scenario markers; any other
 arguments are passed to `batonix` with the same environment (`pnpm fake approve
 fake-134501`). Relative paths in the arguments are read from the folder `pnpm` was called
@@ -1253,7 +1426,9 @@ To see the real agents go through the whole pipeline without spending much,
 service with one endpoint, `GET /greet?name=…`) with `BATONIX_PIPELINE` set to
 `packages/assets/pipelines/smoke.yaml`:
 
-- every role on `haiku` (switch a single role to `sonnet` there if it cannot finish);
+- `defaults.agent: claude/haiku` for every role (give one `{ agent: claude/sonnet }` there
+  if haiku cannot finish it), except the Reviewer on `antigravity/gemini-4-neon-low`, as
+  in the default pipeline but cheaper;
 - no gates, `max_attempts: 2`, `transient_retries: 1`, `review_rounds: 1`, short timeouts;
 - its own workspace, `~/batonix-smoke-ws`;
 - guards against agents growing the idea: the idea itself lists hard limits; `brief` repeats
@@ -1273,7 +1448,9 @@ run it; `packages/orchestrator/tests/roles.test.ts` only checks that `smoke.yaml
 process, so tracing libraries that wrap an SDK client (LangSmith, Langtrace, Langfuse's SDK
 wrappers) cannot see them. Claude Code reports them itself: the final `result` line has the
 tokens and API-equivalent cost per model, and `rate_limit_event` has the subscription's
-limit windows. The adapter turns them into `AgentUsage` (section 8).
+limit windows. The Antigravity CLI's `result` event has the tokens but no price (`$` stays
+0), and its windows come from `agy usage --json` after each run. The adapter turns them
+into `AgentUsage` (section 8).
 
 **What the dollars mean.** On a subscription nothing is billed per token: `$` is what the
 same work would cost at API prices, a measure of its size. The real budget is the limit
@@ -1301,9 +1478,18 @@ of `batonix cost`.
 
 ```yaml
 budget:
-  five_hour: 0.9
+  five_hour: 0.9                      # Claude
   seven_day: 0.8
+  antigravity_gemini_five_hour: 0.9   # Antigravity CLI, Gemini models
+  antigravity_gemini_seven_day: 0.8
+  antigravity_other_five_hour: 0.9    # Antigravity CLI, Claude and GPT models
+  antigravity_other_seven_day: 0.8
 ```
+
+The names are matched as strings: the adapters produce them, `budget` lists them, and
+`windowLabel` in `budget.ts` shows them short (`5h`, `agy Gemini 5h`, `agy Claude/GPT 7d`).
+Tests keep the three in step: every window `parseQuota` builds has a threshold in the
+default budget, and every window there has a label.
 
 `pauseIfOverBudget` runs at the start of every stage. It takes the last windows from the
 ledger (`latestLimits`) and asks `budgetBreach()` for the first window past its threshold

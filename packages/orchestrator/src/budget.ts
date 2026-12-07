@@ -31,9 +31,16 @@ export function budgetBreach(
   return undefined;
 }
 
-const WINDOW_LABELS: Record<string, string> = { five_hour: "5h", seven_day: "7d" };
+const WINDOW_LABELS: Record<string, string> = {
+  five_hour: "5h",
+  seven_day: "7d",
+  antigravity_gemini_five_hour: "agy Gemini 5h",
+  antigravity_gemini_seven_day: "agy Gemini 7d",
+  antigravity_other_five_hour: "agy Claude/GPT 5h",
+  antigravity_other_seven_day: "agy Claude/GPT 7d",
+};
 
-/** "5h" for five_hour; unknown windows keep their own name. */
+/** "5h" for five_hour, "agy Gemini 5h" for antigravity_gemini_five_hour; unknown windows keep their own name. */
 export function windowLabel(window: string): string {
   return WINDOW_LABELS[window] ?? window;
 }
