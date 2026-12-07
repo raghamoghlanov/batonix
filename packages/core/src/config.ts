@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { DEFAULT_PIPELINE } from "@batonix/assets";
@@ -89,6 +89,17 @@ export function loadPipelineConfig(): PipelineConfig {
 /** The next `loadPipelineConfig` reads the files again, e.g. after `batonix configure`. */
 export function resetPipelineConfigCache(): void {
   cached = undefined;
+}
+
+/** The files the settings come from, in the order they are laid over each other. */
+export function settingsFiles(): string[] {
+  const pipeline = process.env.BATONIX_PIPELINE;
+
+  if (pipeline) return [pipeline];
+
+  const user = userConfigFile();
+
+  return existsSync(user) ? [DEFAULT_PIPELINE, user] : [DEFAULT_PIPELINE];
 }
 
 function readPipelineConfig(): PipelineConfig {

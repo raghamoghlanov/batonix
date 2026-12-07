@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { listAdapters } from "@batonix/adapters/registry";
 import type { AgentAdapter, AgentEvent } from "@batonix/core/agent";
-import { workspaceDir } from "@batonix/core/config";
+import { loadPipelineConfig, settingsFiles, workspaceDir } from "@batonix/core/config";
 import { BatonixError } from "@batonix/core/errors";
 import { bold, dim, green, progress, red, yellow } from "@batonix/core/progress";
 import { isRoleId, ROLE_IDS, TASK_ROLE_IDS } from "@batonix/core/role-ids";
@@ -392,8 +392,10 @@ async function checkSetup() {
   }
 
   showRoleAgents(agents);
+  showGates();
 
   console.log(`\nworkspace: ${workspaceDir()}`);
+  console.log(`settings:  ${settingsFiles().join(dim(" + "))}`);
 }
 
 async function checkAdapter(adapter: AgentAdapter, used: boolean) {
@@ -418,6 +420,15 @@ function showRoleAgents(agents: RoleAgentCheck[]) {
     );
 
     if (agent.problem) process.exitCode = 1;
+  }
+}
+
+/** Which gates wait for a human, from the pipeline yaml. */
+function showGates() {
+  console.log(bold("gates"));
+
+  for (const [gate, on] of Object.entries(loadPipelineConfig().gates)) {
+    console.log(`  ${gate.padEnd(18)} ${on ? "wait for approval" : dim("auto-approve")}`);
   }
 }
 

@@ -2,7 +2,12 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadPipelineConfig, resetPipelineConfigCache, roleAgent } from "../src/config.ts";
+import {
+  loadPipelineConfig,
+  resetPipelineConfigCache,
+  roleAgent,
+  settingsFiles,
+} from "../src/config.ts";
 import {
   type ConfigAnswers,
   mergeSettings,
@@ -131,6 +136,19 @@ describe("loadPipelineConfig", () => {
 
     expect(loadPipelineConfig().defaults).toMatchObject({ agent: { model: "haiku" } });
     expect(loadPipelineConfig().defaults.effort).toBeUndefined();
+  });
+
+  it("names the files the settings come from", () => {
+    const user = join(dir, "sources.yaml");
+
+    process.env.BATONIX_CONFIG = user;
+    expect(settingsFiles()).toHaveLength(1);
+
+    writeFileSync(user, "{}\n");
+    expect(settingsFiles()).toEqual([expect.stringMatching(/default\.yaml$/), user]);
+
+    process.env.BATONIX_PIPELINE = join(dir, "pipeline.yaml");
+    expect(settingsFiles()).toEqual([process.env.BATONIX_PIPELINE]);
   });
 
   it("names the user's file when the merged settings are invalid", () => {

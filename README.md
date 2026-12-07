@@ -161,7 +161,7 @@ npm install -g ./apps/cli --allow-scripts=better-sqlite3
 | `batonix logs <stage> [project]` | What the agent did in a stage (`architect`, `T-003/developer`, …) |
 | `batonix cost [project]` | Tokens, API-equivalent cost and limit usage by stage, task and model |
 | `batonix configure` | Choose the agent, model and effort of each role, the gates and the workspace |
-| `batonix doctor` | Check that the agent CLIs are installed and no API keys are set |
+| `batonix doctor` | Check that the agent CLIs are installed and no API keys are set; show each role's agent, the gates and the settings files |
 
 `[project]` is a name in the workspace or a path. You can leave it out when you are inside
 the project folder or when the workspace has only one project.
