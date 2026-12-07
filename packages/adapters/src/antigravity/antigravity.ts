@@ -14,8 +14,8 @@ import {
   type FailurePatterns,
   type LimitWindows,
   type RunResult,
-} from "./cli-adapter.ts";
-import { asRecord } from "./process.ts";
+} from "../cli-adapter.ts";
+import { asRecord } from "../process.ts";
 
 /** The terminal `result` event of `agy --print --output-format stream-json`. */
 export interface AntigravityResult {

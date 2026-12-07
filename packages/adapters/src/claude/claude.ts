@@ -13,7 +13,7 @@ import {
   type LimitWindows,
   type RateLimitInfo,
   type RunResult,
-} from "./cli-adapter.ts";
+} from "../cli-adapter.ts";
 
 interface ClaudeResult {
   type: "result";
