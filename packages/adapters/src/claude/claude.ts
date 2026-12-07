@@ -27,6 +27,10 @@ interface ClaudeResult {
   modelUsage?: Record<string, ClaudeModelUsage>;
   /** This run only. Older CLIs lack it; then modelUsage is used. */
   model_usage_since_last_result?: Record<string, ClaudeModelUsage>;
+  /** Why the API call failed, in CLI 2.1.289 and later: e.g. 429, "credits_required". */
+  api_error_status?: number;
+  api_error_code?: string;
+  api_error?: string;
 }
 
 interface ClaudeModelUsage {
@@ -162,8 +166,15 @@ export class ClaudeStream implements AgentStream {
       ok,
       text: result.result ?? (ok ? "" : result.subtype),
       usage: runUsage(result, limits),
+      errorCodes: ok ? undefined : apiErrorCodes(result),
     };
   }
+}
+
+function apiErrorCodes(result: ClaudeResult): string[] {
+  return [result.api_error_status, result.api_error_code, result.api_error].flatMap((code) =>
+    code === undefined ? [] : [String(code)],
+  );
 }
 
 // --- Usage --------------------------------------------------------------------
@@ -221,6 +232,7 @@ function rateLimitEvent(record: Record<string, unknown>): AgentEvent {
     resetsAt: typeof info.resetsAt === "number" ? info.resetsAt : undefined,
     utilization: windows?.[String(info.rateLimitType)]?.utilization,
     windows,
+    ...(info.isUsingOverage === true && { overage: true }),
   };
 }
 
@@ -276,11 +288,17 @@ function describeToolInput(input: unknown): string | undefined {
 
 // --- Failure classification ---------------------------------------------------
 
-/** What Claude Code's error texts mean; see `classifyCliFailure`. */
+/**
+ * What Claude Code's error texts and `api_error*` codes mean; see `classifyCliFailure`.
+ * No bare 429 or "rate limit": Claude retries a short-lived 429 itself, and only a
+ * live `rejected` rate-limit event or a "hit your … limit" message is a used-up window.
+ */
 export const CLAUDE_FAILURE_PATTERNS: FailurePatterns = {
-  rateLimit: /usage limit|rate limit|limit reached|limit will reset|\b429\b/,
+  credits:
+    /credit balance is too low|out of usage credits|credits_required|model_requires_usage_credits|billing_error/,
+  rateLimit: /(hit|reached) your .*limit|usage limit|limit will reset|out of extra usage/,
   login:
-    /\/login|not logged in|please log in|oauth token|invalid api key|authentication_error|\b401\b/,
+    /\/login|not logged in|please log in|login expired|authentication required|oauth token|invalid api key|authentication_(error|failed)|\b401\b/,
   sessionNotFound: /no conversation found|session .*not found/,
   badOptions: /unknown option|invalid model|not a valid model|error: option/,
 };

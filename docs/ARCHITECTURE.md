@@ -557,7 +557,7 @@ The steps, in the order the file defines them:
 | Error | Reaction |
 |---|---|
 | `Fatal` | throw: the graph stops |
-| `RateLimit` | `stop(pauseForRateLimit)` |
+| `RateLimit` | `stop(pauseForRateLimit)`: the reset time, or for `code: "credits"` the error's hint |
 | `AuthExpired` | `stop(pauseForLogin)` |
 | `Transient` + `session_not_found` | `retry(restartWithNewSession)`: git reset of `cwd` to `headBefore`, new session |
 | other `Transient`, retries used up | `stop(blockedByFailures)` |
@@ -782,7 +782,7 @@ classes, so the graph treats every provider the same way:
 
 | Class | Example | Reaction (in `role-node.ts`) |
 |---|---|---|
-| `RateLimit` | subscription limit used up | pause until the window resets |
+| `RateLimit` | subscription limit used up; `code: "credits"` when usage credits are needed | pause until the window resets; for credits, pause with a hint (no reset time) |
 | `AuthExpired` | `/login` needed | pause with a hint on how to log in |
 | `Transient` | network, CLI crash, timeout | retry after waiting 5 / 20 / 60 s |
 | `Transient` + `session_not_found` | the CLI does not remember the session | git reset to `headBefore` and a new session |
@@ -963,7 +963,8 @@ not signed in, thrown as `AuthExpired` with the login hint), since a signed-out
 session id, `resume`, extra readable folders) and yields a stream of **normalized events**:
 `session`, `tool`, `text`, `rate_limit`, `done`, `error`. The role node knows only these
 events and does not know which CLI is underneath. `rate_limit` carries the limit `windows`
-(`five_hour`, `seven_day`: share used and reset time); `done` and `error` carry the run's
+(`five_hour`, `seven_day`: share used and reset time), and `overage` when extra usage pays
+for the requests, so a `rejected` status throttles nothing; `done` and `error` carry the run's
 `usage` (`AgentUsage`: tokens and API-equivalent `$` per model, turns, time, the last limit
 windows), **for this run only**, not for the whole session it continued. `readableDirs` are
 the folders outside `cwd` the agent may read (`--add-dir <dir>` for Claude, a
@@ -984,10 +985,11 @@ CLIs differ. An adapter gives:
 - `newStream(model?)`: a fresh `AgentStream` that reads one run's stream-json lines:
   `read(record)` turns a line into normalized events, `isResult(record)` says whether the
   line is the run's final result, `result(limits)` gives that result as a `RunResult`
-  (`ok`, the reply or what went wrong, the run's `usage`), and `rateLimit` holds the last
-  rate-limit event when the CLI sends them;
-- `failurePatterns`: which error texts mean a used-up limit, an expired login, an unknown
-  session or bad launch options;
+  (`ok`, the reply or what went wrong, the run's `usage`, and `errorCodes`: the failure's
+  machine-readable causes, such as Claude's `api_error_status` / `api_error_code`), and
+  `rateLimit` holds the last rate-limit event when the CLI sends them;
+- `failurePatterns`: which error texts and codes mean missing usage credits (optional), a
+  used-up limit, an expired login, an unknown session or bad launch options;
 - `limitsAfterRun()` when the limit windows must be asked for after the run (`agy`);
   otherwise the windows of the stream's last rate-limit event are used (Claude);
 - `doctor()` and `listModels()`.
@@ -1003,9 +1005,13 @@ CLIs differ. An adapter gives:
 4. `finalEvent` turns what is known into exactly one last event: spawn failure → `Fatal`
    (`<cli> CLI not found` for a missing binary), timeout → `Transient(timeout)`, an `ok`
    result with exit code 0 → `done` with the reply, anything else → `classifyCliFailure()`
-   over the result's text and stderr: a `rejected` rate-limit event or the `rateLimit`
-   pattern → `RateLimit` (reset at the event's `resetsAt`, else at the earliest used-up
-   window); `login` → `AuthExpired` with the adapter's `loginHint`; `sessionNotFound` →
+   over the result's text, its `errorCodes` and stderr: `credits` → `RateLimit` with
+   `code: "credits"`, a hint and no reset time; a **live** rejection (a `rejected`
+   rate-limit event whose `resetsAt` is still ahead and that extra usage does not pay for,
+   `overage`) or the `rateLimit` pattern → `RateLimit` (reset at the live rejection's
+   `resetsAt`, else at the earliest used-up window). An old rejection or an
+   `allowed_warning` says nothing about this failure. `login` → `AuthExpired` with the
+   adapter's `loginHint`; `sessionNotFound` →
    `Transient(session_not_found)`; `badOptions` → `Fatal`; the rest → `Transient`. Both
    `done` and `error` carry the result's `usage`.
 
@@ -1052,8 +1058,15 @@ for `subtype: "success"` without `is_error`; the usage is the per-model tokens a
 from the result's `model_usage_since_last_result` (this run only; the result's
 `total_cost_usd` and `modelUsage` are session totals that grow with every `--resume`, used
 only when the per-run field is missing), `num_turns`, `duration_ms`, and the windows of the
-last rate-limit event. `CLAUDE_FAILURE_PATTERNS` holds Claude's error texts (usage limit,
-`/login`, `No conversation found`, unknown options or model).
+last rate-limit event. A `rate_limit_event` with `isUsingOverage` is marked `overage`. A
+failed result hands on `api_error_status`, `api_error_code` and `api_error` (CLI 2.1.289
+and later) as `errorCodes`. `CLAUDE_FAILURE_PATTERNS` holds Claude's error texts and codes:
+credits ("Credit balance is too low", `credits_required`, `model_requires_usage_credits`,
+`billing_error`), used-up windows ("You've hit your … limit", "usage limit", "out of extra
+usage"), login (`/login`, "Login expired", "Authentication required", 401), `No
+conversation found`, unknown options or model. The pattern has no bare 429 or "rate
+limit": Claude retries a short-lived 429 up to 10 times itself, so a 429 it gives up on is
+`Transient`, and only a live rejection or a "hit your limit" message pauses the run.
 
 ### antigravity.ts: the Antigravity CLI implementation
 
@@ -1376,6 +1389,7 @@ end-to-end tests replace the agent CLI:
 - `FAKE_CLAUDE_SCENARIO` turns on misbehaviours, each happening once: `review-changes`
   (the first review asks for changes), `developer-incomplete` (the first feature is not
   implemented, so its test fails), `architect-rate-limit` (the Architect hits a limit),
+  `designer-credits` (the Designer fails with "Credit balance is too low"),
   `business-analyst-over-budget` (the BA reports the 5-hour window 95% used),
   `tech-lead-too-many-tasks` (the Tech Lead writes a third task; its retry removes it).
 - Every successful run reports the same usage (0.25 API-$, 3 turns, 100 output tokens) and
@@ -1397,6 +1411,7 @@ standing in for the CLI.
 | `review-changes` | the reviewer's findings reach the **same** developer session (`--resume`, revision prompt) |
 | `developer-incomplete` | a failed `test` command comes back to the developer as a validation problem |
 | `architect-rate-limit` | the graph pauses with `rate_limit` and finishes after `continue` |
+| `designer-credits` | missing usage credits pause the graph with a hint instead of a reset time |
 | usage ledger | every agent run is one line in `usage.jsonl`, in stage order, with the right totals |
 | `business-analyst-over-budget` | the next stage does not start: a `rate_limit` pause that names the budget |
 | pipeline brief | the `brief` of the pipeline is in the prompt of every new session |

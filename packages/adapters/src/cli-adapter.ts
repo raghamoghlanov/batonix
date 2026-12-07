@@ -40,6 +40,8 @@ export interface RunResult {
   /** The reply on success; what went wrong otherwise. */
   text: string;
   usage?: AgentUsage;
+  /** Machine-readable causes of a failure (error codes, HTTP status), matched like its text. */
+  errorCodes?: string[];
 }
 
 /** Reads one run's stream-json lines. Each CLI adapter has its own. */
@@ -56,6 +58,9 @@ export interface AgentStream {
 
 /** The error texts of one CLI, matched in this order. */
 export interface FailurePatterns {
+  /** Usage credits are needed: waiting for a reset does not help. */
+  credits?: RegExp;
+  /** A used-up subscription window. Never a bare 429: CLIs retry those themselves. */
   rateLimit: RegExp;
   login: RegExp;
   sessionNotFound: RegExp;
@@ -65,6 +70,7 @@ export interface FailurePatterns {
 /** What is known about a failed run once the process has exited. */
 export interface CliFailure {
   resultText?: string;
+  errorCodes?: string[];
   stderr: string;
   exitCode: number | null;
   signal?: string | null;
@@ -165,6 +171,7 @@ export abstract class CliAdapter implements AgentAdapter {
 
     const failure: CliFailure = {
       resultText: result?.text,
+      errorCodes: result?.errorCodes,
       stderr: end.stderr,
       exitCode: end.exit.code,
       signal: end.exit.signal,
@@ -211,11 +218,20 @@ export function classifyCliFailure(
   patterns: FailurePatterns,
   f: CliFailure,
 ): BatonixError {
-  const text = `${f.resultText ?? ""}\n${f.stderr}`.toLowerCase();
+  const text = [f.resultText ?? "", ...(f.errorCodes ?? []), f.stderr].join("\n").toLowerCase();
 
-  if (f.rateLimit?.status === "rejected" || patterns.rateLimit.test(text)) {
+  if (patterns.credits?.test(text)) {
+    return new BatonixError("RateLimit", "usage credits needed", {
+      code: "credits",
+      hint: "add usage credits or pick a model your plan covers",
+    });
+  }
+
+  const liveRejection = isLiveRejection(f.rateLimit);
+
+  if (liveRejection || patterns.rateLimit.test(text)) {
     return new BatonixError("RateLimit", "subscription limit reached", {
-      resetsAt: f.rateLimit?.resetsAt ?? exhaustedReset(f.limits),
+      resetsAt: (liveRejection ? f.rateLimit?.resetsAt : undefined) ?? exhaustedReset(f.limits),
     });
   }
 
@@ -237,6 +253,16 @@ export function classifyCliFailure(
   return new BatonixError("Transient", shortFailure(f), {
     code: f.signal ? `signal_${f.signal}` : undefined,
   });
+}
+
+/**
+ * A rejection that still holds: its reset is ahead and extra usage does not pay
+ * for the requests. An old rejection or a warning says nothing about this failure.
+ */
+function isLiveRejection(rateLimit: RateLimitInfo | undefined): boolean {
+  if (rateLimit?.status !== "rejected" || rateLimit.overage) return false;
+
+  return rateLimit.resetsAt === undefined || rateLimit.resetsAt > Date.now() / 1000;
 }
 
 /** The earliest future reset among the windows that are used up. */

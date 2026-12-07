@@ -356,10 +356,16 @@ export function pauseStage(
 }
 
 function pauseForRateLimit(stage: Stage, error: BatonixError): BatonixUpdate {
+  const message =
+    error.code === "credits"
+      ? `${stage.adapter.id}: ${error.message}`
+      : `${stage.adapter.id} subscription limit, resets at ${formatResetTime(error.resetsAt)}`;
+
   return pauseStage(stage, {
     kind: "rate_limit",
-    message: `${stage.adapter.id} subscription limit, resets at ${formatResetTime(error.resetsAt)}`,
+    message,
     resetsAt: error.resetsAt,
+    hint: error.hint,
   });
 }
 

@@ -11,6 +11,7 @@
  * FAKE_CLAUDE_STATE: a folder where it logs every call (calls.jsonl) and keeps
  * counters. FAKE_CLAUDE_SCENARIO: comma-separated misbehaviours, each happening
  * once: review-changes, developer-incomplete, architect-rate-limit,
+ * designer-credits (fails as when usage credits run out),
  * business-analyst-over-budget (reports the 5-hour window 95% used),
  * tech-lead-too-many-tasks (writes three tasks, one more than the e2e pipeline allows).
  */
@@ -59,10 +60,7 @@ const call = readCall(process.argv.slice(2));
 logCall(call);
 emit({ type: "system", subtype: "init", session_id: call.sessionId, model: "fake" });
 
-const rateLimited = happensOnce(`${call.role}-rate-limit`);
-
-if (rateLimited) failWithRateLimit();
-if (!rateLimited) succeed(call);
+if (!misbehave(call.role)) succeed(call);
 
 function succeed(call: Call): void {
   act(call);
@@ -241,12 +239,41 @@ function write(path: string, text: string): void {
 
 // --- Misbehaving on purpose -----------------------------------------------------
 
+/** Fails the run the way a scenario asks; false when none applies. */
+function misbehave(role: string): boolean {
+  if (happensOnce(`${role}-rate-limit`)) {
+    failWithRateLimit();
+
+    return true;
+  }
+
+  if (happensOnce(`${role}-credits`)) {
+    failWithoutCredits();
+
+    return true;
+  }
+
+  return false;
+}
+
 function failWithRateLimit(): void {
   emit({
     type: "rate_limit_event",
     rate_limit_info: { status: "rejected", resetsAt: Math.floor(Date.now() / 1000) + 3600 },
   });
   emit({ type: "result", subtype: "error", is_error: true, result: "usage limit reached" });
+  process.exitCode = 1;
+}
+
+function failWithoutCredits(): void {
+  emit({
+    type: "result",
+    subtype: "success",
+    is_error: true,
+    result: "Credit balance is too low",
+    api_error_status: 400,
+    api_error_code: "credits_required",
+  });
   process.exitCode = 1;
 }
 

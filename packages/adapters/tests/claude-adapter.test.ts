@@ -56,6 +56,15 @@ describe("parseClaudeEvent", () => {
       },
     ]);
   });
+
+  it("marks a rate-limit event that extra usage pays for", () => {
+    const [event] = parseClaudeEvent({
+      type: "rate_limit_event",
+      rate_limit_info: { status: "rejected", isUsingOverage: true },
+    });
+
+    expect(event).toMatchObject({ type: "rate_limit", status: "rejected", overage: true });
+  });
 });
 
 describe("ClaudeStream", () => {
@@ -140,6 +149,21 @@ describe("ClaudeStream", () => {
     expect(stream.result()).toMatchObject({ ok: false, text: "error_max_turns" });
   });
 
+  it("hands on the structured API error of a failed result", () => {
+    const stream = new ClaudeStream();
+
+    stream.read({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "Credit balance is too low",
+      api_error_status: 400,
+      api_error_code: "credits_required",
+    });
+
+    expect(stream.result()?.errorCodes).toEqual(["400", "credits_required"]);
+  });
+
   it("knows no result without a result line", () => {
     expect(new ClaudeStream().result()).toBeUndefined();
   });
@@ -147,21 +171,73 @@ describe("ClaudeStream", () => {
 
 describe("classifyClaudeFailure", () => {
   const base = { stderr: "", exitCode: 1 };
+  const inAnHour = Math.floor(Date.now() / 1000) + 3600;
+  const anHourAgo = inAnHour - 7200;
 
-  it("rejected rate limit → RateLimit with reset time", () => {
+  it("live rejected rate limit → RateLimit with reset time", () => {
     const err = classifyClaudeFailure({
       ...base,
-      rateLimit: { type: "rate_limit", status: "rejected", resetsAt: 1796476200 },
+      rateLimit: { type: "rate_limit", status: "rejected", resetsAt: inAnHour },
     });
 
     expect(err.kind).toBe("RateLimit");
-    expect(err.resetsAt).toBe(1796476200);
+    expect(err.resetsAt).toBe(inAnHour);
   });
 
-  it("usage limit text → RateLimit", () => {
-    expect(classifyClaudeFailure({ ...base, resultText: "Claude usage limit reached" }).kind).toBe(
-      "RateLimit",
-    );
+  it.each([
+    "Claude usage limit reached|1796476200",
+    "You've hit your weekly limit · resets Sep 18, 7pm (Asia/Taipei)",
+    "You’ve hit your Opus limit",
+    "You're out of extra usage",
+  ])("limit message %j → RateLimit", (resultText) => {
+    expect(classifyClaudeFailure({ ...base, resultText }).kind).toBe("RateLimit");
+  });
+
+  it("a 429 that Claude gave up retrying is not a used-up window → Transient", () => {
+    const err = classifyClaudeFailure({
+      ...base,
+      resultText: "API Error: Rate limit reached",
+      errorCodes: ["429"],
+      rateLimit: { type: "rate_limit", status: "allowed_warning", resetsAt: inAnHour },
+    });
+
+    expect(err.kind).toBe("Transient");
+  });
+
+  it("a rejection whose reset has passed, or that extra usage pays for, is not a limit", () => {
+    const stale = { type: "rate_limit" as const, status: "rejected", resetsAt: anHourAgo };
+    const overage = { type: "rate_limit" as const, status: "rejected", overage: true };
+
+    expect(classifyClaudeFailure({ ...base, rateLimit: stale }).kind).toBe("Transient");
+    expect(classifyClaudeFailure({ ...base, rateLimit: overage }).kind).toBe("Transient");
+  });
+
+  it("a full context is not a subscription limit", () => {
+    const resultText = "Context limit reached · /compact or /clear to continue";
+
+    expect(classifyClaudeFailure({ ...base, resultText }).kind).not.toBe("RateLimit");
+  });
+
+  it("missing usage credits → RateLimit(credits) with a hint and no reset", () => {
+    for (const failure of [
+      { ...base, resultText: "Credit balance is too low" },
+      { ...base, errorCodes: ["400", "credits_required"] },
+      { ...base, errorCodes: ["model_requires_usage_credits"] },
+    ]) {
+      const err = classifyClaudeFailure(failure);
+
+      expect(err).toMatchObject({ kind: "RateLimit", code: "credits", resetsAt: undefined });
+      expect(err.hint).toContain("usage credits");
+    }
+  });
+
+  it.each([
+    { stderr: "Login expired · Please run /login" },
+    { resultText: "Authentication required · Sign in again to continue" },
+    { resultText: "OAuth token revoked" },
+    { errorCodes: ["401"] },
+  ])("login message %j → AuthExpired", (fields) => {
+    expect(classifyClaudeFailure({ ...base, ...fields }).kind).toBe("AuthExpired");
   });
 
   it("login problems → AuthExpired with hint", () => {

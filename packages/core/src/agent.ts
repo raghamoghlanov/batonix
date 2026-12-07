@@ -71,6 +71,8 @@ export type AgentEvent =
       resetsAt?: number;
       utilization?: number;
       windows?: Record<string, LimitWindow>;
+      /** Extra usage pays for the requests, so a `rejected` status throttles nothing. */
+      overage?: boolean;
     }
   | { type: "done"; summary: string; durationMs?: number; usage?: AgentUsage }
   | { type: "error"; error: BatonixError; usage?: AgentUsage };

@@ -180,7 +180,8 @@ function askToWait(
 }
 
 function whatToDoBeforeResume(pause: PauseInfo): string {
-  if (pause.kind === "rate_limit") return `Wait until ${formatResetTime(pause.resetsAt)}.`;
+  if (pause.kind === "rate_limit")
+    return pause.hint ?? `Wait until ${formatResetTime(pause.resetsAt)}.`;
 
   return pause.hint ?? "Log in again.";
 }

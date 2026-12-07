@@ -223,4 +223,22 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
     expect((await stateOf(project)).values.tasks).toEqual({ "T-001": "done", "T-002": "done" });
     expect(callsOf("Architect")).toHaveLength(2);
   });
+
+  it("pauses with a hint, not a reset time, when usage credits run out", async () => {
+    process.env.FAKE_CLAUDE_SCENARIO = "designer-credits";
+
+    const project = newProject("credits");
+
+    await drive(project, { projectDir: project.dir });
+
+    const { interrupt } = await stateOf(project);
+
+    expect(interrupt).toMatchObject({
+      kind: "rate_limit",
+      stage: "designer",
+      message: "claude: usage credits needed",
+      hint: "add usage credits or pick a model your plan covers",
+    });
+    expect(callsOf("Designer")).toHaveLength(1);
+  });
 });
