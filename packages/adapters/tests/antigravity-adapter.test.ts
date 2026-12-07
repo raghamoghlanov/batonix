@@ -8,6 +8,7 @@ import {
   AGY_FAILURE_PATTERNS,
   AntigravityAdapter,
   AntigravityStream,
+  groupModelsByEffort,
   permissionRules,
   promptText,
 } from "../src/antigravity/antigravity.ts";
@@ -367,6 +368,16 @@ describe("AntigravityAdapter.buildArgs", () => {
     expect(args.slice(-2)).toEqual(["--model", "gemini-4-neon-high"]);
   });
 
+  it("passes an effort with --effort", () => {
+    const args = adapter.buildArgs(task({ model: "gemini-pro-orchestrator", effort: "high" }));
+
+    expect(args.slice(args.indexOf("--effort"), args.indexOf("--effort") + 2)).toEqual([
+      "--effort",
+      "high",
+    ]);
+    expect(adapter.buildArgs(task())).not.toContain("--effort");
+  });
+
   it("starts a new conversation without an id", () => {
     expect(adapter.buildArgs(task())).not.toContain("--conversation");
   });
@@ -441,5 +452,36 @@ describe("AntigravityAdapter.listModels", () => {
     await expect(adapter.listModels()).rejects.toMatchObject({
       message: "agy CLI not found (/nonexistent/agy)",
     });
+  });
+});
+
+describe("groupModelsByEffort", () => {
+  const efforts = ["low", "medium", "high", "xhigh", "max"];
+  const options = groupModelsByEffort(
+    [
+      "gemini-4-neon-high",
+      "gemini-4-neon-xhigh",
+      "gemini-4-neon-medium",
+      "gemini-4-neon-low",
+      "gemini-pro-orchestrator-neon",
+      "claude-opus-5-5-low",
+      "claude-opus-5-5-high",
+    ],
+    efforts,
+  );
+
+  it("makes one option per model, with the efforts its ids carry, in effort order", () => {
+    expect(
+      options.map(({ label, efforts, effortRequired }) => ({ label, efforts, effortRequired })),
+    ).toEqual([
+      { label: "gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"], effortRequired: true },
+      { label: "gemini-pro-orchestrator-neon", efforts: [], effortRequired: false },
+      { label: "claude-opus-5-5", efforts: ["low", "high"], effortRequired: true },
+    ]);
+  });
+
+  it("puts the chosen effort into the model id instead of a flag", () => {
+    expect(options[0]?.choose("xhigh")).toEqual({ model: "gemini-4-neon-xhigh" });
+    expect(options[1]?.choose()).toEqual({ model: "gemini-pro-orchestrator-neon" });
   });
 });

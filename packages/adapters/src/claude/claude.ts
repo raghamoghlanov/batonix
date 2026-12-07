@@ -3,17 +3,26 @@ import type {
   AgentTask,
   AgentUsage,
   DoctorCheck,
+  ModelOption,
   TokenUsage,
 } from "@batonix/core/agent";
 import { runCommand } from "@batonix/core/child-env";
 import {
   type AgentStream,
   CliAdapter,
+  effortArgs,
   type FailurePatterns,
   type LimitWindows,
   type RateLimitInfo,
   type RunResult,
+  readEffortLevels,
 } from "../cli-adapter.ts";
+
+/**
+ * Claude Code takes these aliases for its latest models, and any full model id.
+ * It has no command that lists models, so `batonix configure` offers these.
+ */
+export const CLAUDE_MODEL_ALIASES = ["fable", "opus", "sonnet", "haiku"];
 
 interface ClaudeResult {
   type: "result";
@@ -51,6 +60,7 @@ export class ClaudeAdapter extends CliAdapter {
   readonly loginHint = "run `claude` in a terminal and do /login (Pro/Max subscription)";
   protected readonly cliName = "claude";
   protected readonly failurePatterns = CLAUDE_FAILURE_PATTERNS;
+  private options?: Promise<ModelOption[]>;
 
   constructor(bin = process.env.BATONIX_CLAUDE_BIN ?? "claude") {
     super(bin);
@@ -69,6 +79,7 @@ export class ClaudeAdapter extends CliAdapter {
       "--permission-mode",
       "dontAsk",
       ...modelArgs(task),
+      ...effortArgs(task),
       ...toolArgs(task),
       ...(task.readableDirs ?? []).flatMap((dir) => ["--add-dir", dir]),
       // Claude lets us choose the session id up front, so resume never depends on parsing output.
@@ -102,9 +113,25 @@ export class ClaudeAdapter extends CliAdapter {
     return undefined;
   }
 
+  /** The aliases, each with the efforts `claude --help` lists; read once per process. */
+  modelOptions(): Promise<ModelOption[]> {
+    this.options ??= readEffortLevels(this.bin).then(claudeModelOptions);
+
+    return this.options;
+  }
+
   protected newStream(): ClaudeStream {
     return new ClaudeStream();
   }
+}
+
+export function claudeModelOptions(efforts: string[]): ModelOption[] {
+  return CLAUDE_MODEL_ALIASES.map((alias) => ({
+    label: alias,
+    efforts,
+    effortRequired: false,
+    choose: (effort?: string) => ({ model: alias, effort }),
+  }));
 }
 
 // --- Command line -------------------------------------------------------------

@@ -3,6 +3,7 @@ import type {
   AgentTask,
   AgentUsage,
   DoctorCheck,
+  ModelOption,
   TokenUsage,
 } from "@batonix/core/agent";
 import { runCommand } from "@batonix/core/child-env";
@@ -10,9 +11,11 @@ import { BatonixError } from "@batonix/core/errors";
 import {
   type AgentStream,
   CliAdapter,
+  effortArgs,
   type FailurePatterns,
   type LimitWindows,
   type RunResult,
+  readEffortLevels,
 } from "../cli-adapter.ts";
 import { asRecord } from "../process.ts";
 import { readModels, readQuota, signInProblem } from "./antigravity-account.ts";
@@ -75,6 +78,7 @@ export class AntigravityAdapter extends CliAdapter {
       "--settings",
       JSON.stringify({ permissions: permissionRules(task) }),
       ...(task.model ? ["--model", task.model] : []),
+      ...effortArgs(task),
       // agy picks the conversation id itself: the `session` event reports it,
       // and the orchestrator passes it back here to resume.
       ...(task.resume ? ["--conversation", task.sessionId] : []),
@@ -127,6 +131,13 @@ export class AntigravityAdapter extends CliAdapter {
     return readModels(this.bin);
   }
 
+  /** `agy models` grouped by the effort suffix of their ids. */
+  async modelOptions(): Promise<ModelOption[]> {
+    const [models, efforts] = await Promise.all([this.listModels(), readEffortLevels(this.bin)]);
+
+    return groupModelsByEffort(models, efforts);
+  }
+
   protected newStream(model?: string): AntigravityStream {
     return new AntigravityStream(model);
   }
@@ -135,6 +146,50 @@ export class AntigravityAdapter extends CliAdapter {
   protected limitsAfterRun(): Promise<LimitWindows | undefined> {
     return readQuota(this.bin);
   }
+}
+
+// --- Models -------------------------------------------------------------------
+
+/**
+ * agy lists one id per model and effort: "gemini-4-neon-low", "gemini-4-neon-high".
+ * They become one option, "gemini-4-neon", whose effort picks the id; an id
+ * without an effort suffix is an option with no effort to choose.
+ */
+export function groupModelsByEffort(models: string[], efforts: string[]): ModelOption[] {
+  const groups = new Map<string, string[]>();
+
+  for (const model of models) {
+    const [family, effort] = splitEffortSuffix(model, efforts);
+    const known = groups.get(family) ?? [];
+
+    groups.set(family, effort ? [...known, effort] : known);
+  }
+
+  return [...groups].map(([family, found]) =>
+    familyOption(
+      family,
+      efforts.filter((effort) => found.includes(effort)),
+    ),
+  );
+}
+
+function splitEffortSuffix(model: string, efforts: string[]): [string, string | undefined] {
+  const effort = efforts.find((level) => model.endsWith(`-${level}`));
+
+  if (!effort) return [model, undefined];
+
+  return [model.slice(0, -effort.length - 1), effort];
+}
+
+function familyOption(family: string, efforts: string[]): ModelOption {
+  return {
+    label: family,
+    efforts,
+    effortRequired: efforts.length > 0,
+    choose: (effort?: string) => ({
+      model: effort && efforts.includes(effort) ? `${family}-${effort}` : family,
+    }),
+  };
 }
 
 // --- Command line -------------------------------------------------------------

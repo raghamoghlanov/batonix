@@ -1,5 +1,6 @@
 # Batonix pipeline settings. Stage order lives in packages/orchestrator/src/graph/graph.ts;
-# this file only parametrizes it.
+# this file only parametrizes it. `batonix configure` saves the user's own choices to
+# ~/.batonix/config.yaml, which is laid over this file key by key.
 
 # Where product repos are created (one folder per idea).
 workspace: ~/batonix-workspace
@@ -7,6 +8,8 @@ workspace: ~/batonix-workspace
 # Which agent runs a role: "<provider>/<model>". Providers: claude, antigravity.
 # Only this file decides it; roles/<id>.md say what a role does, not who runs it.
 # Model ids: Claude takes aliases (opus, sonnet, haiku), `agy models` lists agy's.
+# effort: passed as --effort (low, medium, high, xhigh, max); unset = the CLI's default.
+# A role with its own agent does not take defaults.effort. agy ids already carry it.
 
 defaults:
   agent: claude/sonnet # every role not listed under roles below

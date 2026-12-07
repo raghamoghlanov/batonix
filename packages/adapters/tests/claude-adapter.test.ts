@@ -3,6 +3,7 @@ import {
   CLAUDE_FAILURE_PATTERNS,
   ClaudeAdapter,
   ClaudeStream,
+  claudeModelOptions,
   parseClaudeEvent,
 } from "../src/claude/claude.ts";
 import { type CliFailure, classifyCliFailure } from "../src/cli-adapter.ts";
@@ -298,6 +299,16 @@ describe("ClaudeAdapter.buildArgs", () => {
     ]);
   });
 
+  it("passes an effort with --effort, and none when the task has none", () => {
+    const args = new ClaudeAdapter().buildArgs({ ...task, effort: "xhigh", resume: false });
+
+    expect(args.slice(args.indexOf("--effort"), args.indexOf("--effort") + 2)).toEqual([
+      "--effort",
+      "xhigh",
+    ]);
+    expect(new ClaudeAdapter().buildArgs({ ...task, resume: false })).not.toContain("--effort");
+  });
+
   it("lets the agent read extra folders with --add-dir", () => {
     const args = new ClaudeAdapter().buildArgs({
       ...task,
@@ -351,5 +362,16 @@ describe("ClaudeAdapter.readLog", () => {
 
   it("ignores lines in another adapter's format", () => {
     expect(adapter.readLog([JSON.stringify({ event: "init", conversation_id: "c" })])).toEqual([]);
+  });
+});
+
+describe("claudeModelOptions", () => {
+  it("offers the aliases, each with every effort and an effort flag", () => {
+    const options = claudeModelOptions(["low", "high"]);
+
+    expect(options.map((option) => option.label)).toEqual(["fable", "opus", "sonnet", "haiku"]);
+    expect(options[1]?.efforts).toEqual(["low", "high"]);
+    expect(options[1]?.effortRequired).toBe(false);
+    expect(options[1]?.choose("high")).toEqual({ model: "opus", effort: "high" });
   });
 });

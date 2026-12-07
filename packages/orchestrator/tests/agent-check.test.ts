@@ -1,4 +1,4 @@
-import type { AgentAdapter, ProviderId } from "@batonix/core/agent";
+import type { AgentAdapter, ModelOption, ProviderId } from "@batonix/core/agent";
 import { parsePipelineConfig } from "@batonix/core/config";
 import { BatonixError } from "@batonix/core/errors";
 import { describe, expect, it, vi } from "vitest";
@@ -9,6 +9,26 @@ const listings: Record<string, number> = {};
 const models: Partial<Record<ProviderId, () => Promise<string[] | undefined>>> = {
   claude: async () => undefined,
   antigravity: async () => ["gemini-4-neon-high", "gemini-4-neon-low"],
+};
+
+/** Claude: aliases with an effort flag; agy: the effort is part of the model id. */
+const options: Partial<Record<ProviderId, ModelOption[]>> = {
+  claude: [
+    {
+      label: "opus",
+      efforts: ["low", "high"],
+      effortRequired: false,
+      choose: (effort) => ({ model: "opus", effort }),
+    },
+  ],
+  antigravity: [
+    {
+      label: "gemini-4-neon",
+      efforts: ["low", "high"],
+      effortRequired: true,
+      choose: (effort) => ({ model: `gemini-4-neon-${effort}` }),
+    },
+  ],
 };
 
 vi.mock("@batonix/adapters/registry", () => ({
@@ -24,6 +44,7 @@ vi.mock("@batonix/adapters/registry", () => ({
 
         return list();
       },
+      modelOptions: async () => options[id] ?? [],
     };
   },
 }));
@@ -123,6 +144,38 @@ describe("checkRoleAgents failures", () => {
     expect(checks.find((check) => check.role === "reviewer")?.problem).toBe(
       "antigravity lists no models",
     );
+  });
+});
+
+describe("checkRoleAgents efforts", () => {
+  const problemOf = async (role: string) =>
+    (await checkRoleAgents(pipeline(role))).find((check) => check.role === "reviewer")?.problem;
+
+  it("passes an effort the model offers, and any offered effort for a model no option knows", async () => {
+    expect(await problemOf("  reviewer: { agent: claude/opus, effort: high }")).toBeUndefined();
+    expect(
+      await problemOf("  reviewer: { agent: claude/claude-opus-5-5, effort: low }"),
+    ).toBeUndefined();
+  });
+
+  it("names an effort the model does not offer", async () => {
+    expect(await problemOf("  reviewer: { agent: claude/opus, effort: max }")).toBe(
+      'claude/opus has no effort "max"; it offers: low, high',
+    );
+  });
+
+  it("rejects a separate effort for a model whose id carries it", async () => {
+    expect(
+      await problemOf("  reviewer: { agent: antigravity/gemini-4-neon-high, effort: low }"),
+    ).toBe("antigravity/gemini-4-neon-high takes no separate effort");
+  });
+
+  it("reports the effort with the agent", async () => {
+    const checks = await checkRoleAgents(
+      pipeline("  reviewer: { agent: claude/opus, effort: high }"),
+    );
+
+    expect(checks.find((check) => check.role === "reviewer")?.effort).toBe("high");
   });
 });
 

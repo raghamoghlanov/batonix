@@ -43,8 +43,9 @@ There are **two repositories**:
 - **The Batonix repo** (this one), a pnpm + Turborepo monorepo. The orchestrator code lives
   in `packages/`, the `batonix` command in `apps/cli/`. `packages/assets/` holds the role
   descriptions (`roles/`), the document templates (`templates/`) and the settings
-  (`pipelines/default.yaml`; `BATONIX_PIPELINE` points at another file, such as
-  `pipelines/smoke.yaml`).
+  (`pipelines/default.yaml`, with the user's `~/.batonix/config.yaml` from
+  `batonix configure` laid over it; `BATONIX_PIPELINE` points at another whole file, such
+  as `pipelines/smoke.yaml`).
 - **A product repo**. Created by `batonix run` in `~/batonix-workspace/<name>`, one per idea.
   Agents write documents and code there, and Batonix keeps its own state in the
   `.batonix/` folder.
@@ -123,12 +124,14 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | File | Responsible for |
 |---|---|
 | `apps/cli/src/cli.ts` | Entry point of the `batonix` command. Defines the commands (commander) and calls `runner.ts`. |
+| `apps/cli/src/configure.ts` | `batonix configure`: asks for the workspace, the agent (provider, model, effort) of the default and of each role, and the gates, then saves them with `saveUserConfig`. Questions go through a `Prompter` (`@inquirer/prompts` in the terminal, a script in tests). |
 | `apps/cli/src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
 | `apps/cli/src/version.ts` | `BATONIX_VERSION`, imported from `package.json` (inlined into the bundle at build time). |
-| `packages/core/src/config.ts` | Reads `pipelines/default.yaml` from `@batonix/assets` (or `$BATONIX_PIPELINE`): workspace folder, limits (incl. `max_tasks`), gates, the agent of every role (`defaults.agent`, `roles.<id>.agent`) and its limits, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml (`Fatal` with every problem); `parseAgentRef` reads `"<provider>/<model>"`; `roleAgent` picks a role's agent. |
+| `packages/core/src/config.ts` | Reads `pipelines/default.yaml` from `@batonix/assets` with the user's file laid over it (or `$BATONIX_PIPELINE` alone): workspace folder, limits (incl. `max_tasks`), gates, the agent and effort of every role (`defaults.agent` / `defaults.effort`, `roles.<id>.agent` / `.effort`) and its limits, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml (`Fatal` with every problem); `parseAgentRef` reads `"<provider>/<model>"`; `roleAgent` and `roleEffort` pick a role's agent and effort; `resetPipelineConfigCache` makes the next load read the files again. |
+| `packages/core/src/user-config.ts` | The user's settings, `~/.batonix/config.yaml` (`$BATONIX_CONFIG`): `readUserConfig`, `mergeSettings` (lays it over default.yaml; `null` removes a bundled key), `saveUserConfig` (writes only what differs from default.yaml, keeping the file's comments and other keys; through a temporary file and a rename, so a killed run never leaves half a file). |
 | `packages/core/src/errors.ts` | Error classes (`RateLimit`, `Transient`, `Fatal`…) and `BatonixError`. |
 | `packages/core/src/role-ids.ts` | The list of all roles (`ROLE_IDS`) and the `RoleId` type. |
-| `packages/core/src/agent.ts` | The provider ids (`PROVIDER_IDS`), the shared `AgentAdapter` interface every provider implements, and its event and usage types. |
+| `packages/core/src/agent.ts` | The provider ids (`PROVIDER_IDS`), the shared `AgentAdapter` interface every provider implements, `ModelOption` (a model and its efforts, for `batonix configure`), and its event and usage types. |
 | `packages/core/src/child-env.ts` | Strips API keys from the environment of every child process; a command-running helper. |
 | `packages/core/src/progress.ts` | Progress output in the terminal (colors, ◐ ✔ ↻ Σ). |
 | `packages/assets/src/index.ts` | `ASSETS_ROOT` and the paths `ROLES_DIR`, `TEMPLATES_DIR`, `PIPELINES_DIR`, `DEFAULT_PIPELINE`. |
@@ -150,9 +153,9 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/orchestrator/src/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
 | `packages/orchestrator/src/budget.ts` | The subscription budget: which limit window is used past its threshold. |
 | `packages/orchestrator/src/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `batonix cost`. |
-| `packages/adapters/src/cli-adapter.ts` | `CliAdapter`, the base class of every adapter that runs an agent CLI headless: the shared `run()` and `readLog()`, the `AgentStream` interface each CLI implements, and `classifyCliFailure`. |
-| `packages/adapters/src/claude/claude.ts` | The Claude Code implementation: command line, `ClaudeStream`, error patterns. |
-| `packages/adapters/src/antigravity/antigravity.ts` | The Antigravity CLI (`agy`) implementation: command line and permission rules, `AntigravityStream`, error patterns. |
+| `packages/adapters/src/cli-adapter.ts` | `CliAdapter`, the base class of every adapter that runs an agent CLI headless: the shared `run()` and `readLog()`, the `AgentStream` interface each CLI implements, `classifyCliFailure`, and the effort helpers (`effortArgs`, `parseEffortLevels`, `readEffortLevels`). |
+| `packages/adapters/src/claude/claude.ts` | The Claude Code implementation: command line, the model aliases offered by `modelOptions`, `ClaudeStream`, error patterns. |
+| `packages/adapters/src/antigravity/antigravity.ts` | The Antigravity CLI (`agy`) implementation: command line and permission rules, `groupModelsByEffort` for `modelOptions`, `AntigravityStream`, error patterns. |
 | `packages/adapters/src/antigravity/antigravity-account.ts` | What `agy` tells about the account for free: its models (`agy models`) and quota (`agy usage --json`). |
 | `packages/adapters/src/process.ts` | Process plumbing under `CliAdapter`: spawn, JSON lines, timeout, exit. |
 | `packages/adapters/src/registry.ts` | Map of "provider id → adapter". |
@@ -192,6 +195,11 @@ graph TD
   cli --> journal[workspace/journal.ts]
   cli --> registry[adapters/registry.ts]
   cli --> agentcheck[orchestrator/roles/agent-check.ts]
+  cli --> configure[cli/configure.ts]
+  configure --> registry
+  configure --> userconfig[core/user-config.ts]
+  configure --> agentcheck
+  config --> userconfig
   runner --> agentcheck
   agentcheck --> roles
   agentcheck --> registry
@@ -650,7 +658,8 @@ template: prd.md
   `model:`) is an error.
 - **The file says what the role does; the pipeline says who runs it.** The role file has
   no provider or model. `withPipelineSettings` takes the agent from the pipeline yaml
-  (`roleAgent`: `roles.<id>.agent`, else `defaults.agent`) and its `max_attempts` /
+  (`roleAgent`: `roles.<id>.agent`, else `defaults.agent`), its effort (`roleEffort`, see
+  below) and its `max_attempts` /
   `timeout_minutes` from `roles.<id>`, then the role file, then `defaults`. So which agent
   runs a role is written in exactly one place per pipeline and cannot drift between files.
 - An agent is one value, `"<provider>/<model>"` (`claude/opus`,
@@ -658,6 +667,10 @@ template: prd.md
   pipeline can change one and inherit the other. `provider` is one of `PROVIDER_IDS`;
   `model` is that provider's model id. The `roles.<id>` schema is strict too: an old
   `provider:` or `model:` key there is an error.
+- An optional `effort` (`defaults.effort`, `roles.<id>.effort`) is passed to the CLI as
+  `--effort`. A role takes `defaults.effort` only while it keeps the default agent: an
+  effort chosen for one model says nothing about another. Unset = the CLI's own default.
+  `agy` model ids already carry an effort (`gemini-4-neon-high`), so they take none apart.
 - The default pipeline runs the Reviewer on `antigravity/gemini-4-neon-high`, so it
   reviews code written by a Claude model with another vendor's model.
 - The frontmatter is cut off with `splitFrontmatter` from `frontmatter.ts`.
@@ -672,12 +685,16 @@ template: prd.md
 Before the graph runs, every role's agent is checked, so a wrong pipeline fails in the
 first second instead of when that role's stage comes up, maybe an hour into the run.
 `checkRoleAgents()` resolves each role and asks its adapter for `listModels()` once per
-provider. A provider that is not connected, a CLI that should list its models but cannot
+provider, and for `modelOptions()` once per provider when a role sets an effort. A provider that is not connected, a CLI that should list its models but cannot
 (a missing or signed-out `agy`; the adapter's `loginHint` is added to the message), an
 empty model list, or a model the list does not have becomes the role's `problem`; a CLI
 without a list (Claude, which takes aliases like `opus`) passes any model. So with the
 default pipeline a signed-out `agy` stops `batonix run` at once, even though every other
 role runs on Claude; a pipeline that gives no role to `antigravity` never calls `agy`.
+An effort passes when an option of the model yields exactly that model and effort
+(`claude/opus` with `high`); a model no option knows (a full Claude model id) may take any
+effort its CLI offers as a flag; an `agy` id that carries its effort takes no other one.
+`describeAgent` writes an agent as `claude/opus, effort high` for `doctor` and errors.
 `assertRoleAgents()` throws one `Fatal` naming every such role; `batonix run` calls it
 before it creates the product repo, and `drive()` before every graph run.
 `usedProviders()` lists the providers the roles run on.
@@ -890,7 +907,7 @@ Terminal questions go through `withTerminal` (opens and always closes readline) 
 the file is a table of commands (`commander`); each command points to a named handler
 function defined further down
 (`runIdea`, `resumeProject`, `decideGate`, `abortPipeline`, `showStatus`, `showLogs`,
-`showCost`, `listAllProjects`, `checkSetup`).
+`showCost`, `listAllProjects`, `configureSettings`, `checkSetup`).
 
 | Command | What it calls |
 |---|---|
@@ -903,6 +920,7 @@ function defined further down
 | `batonix logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.batonix/runs/<stage>.jsonl` (the agent CLI's raw output), has the adapter whose format it is replay it (`readLog`) and prints the sessions, tool calls, text and results. |
 | `batonix cost [project]` | Reads `.batonix/usage.jsonl` and prints `costReport()`: tables by stage, by task and by model (runs, turns, input, cache read / write, output, API $), the total and the last limit windows seen. |
 | `batonix list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
+| `batonix configure` | Needs a terminal. `configure()` (`configure.ts`) asks, each question starting from the current settings: the workspace folder; the default agent as provider → model (the adapter's `modelOptions()`, or a typed id) → effort (only the efforts that model offers, plus "the CLI's default" unless the model id carries the effort); for each role, the default agent or its own; which gates wait for approval. A provider whose models cannot be read (agy signed out) is reported with its hint and the provider is asked again. The answers start as the current settings and live in a `Session`; the parts (`PARTS`: workspace, default agent, role agents, gates) are asked in order. Then a summary and a menu: "Save" (`saveUserConfig` writes `~/.batonix/config.yaml`, then the roles are checked as in `doctor`), "Change a part" (asks that part again, from the new answers, and shows the summary again) or "Quit without saving". Nothing is written before "Save": Ctrl+C, Ctrl+D (closed input) or Esc at any question end the prompt (`ExitPromptError`, or `AbortPromptError` through the signal `inquirerPrompter` aborts on Esc), which becomes `ConfigureCancelled`; `configure()` prints "Cancelled: nothing saved." and the command exits with 130. |
 | `batonix doctor` | Calls `doctor()` on every adapter: CLI installed, signed in (`agy`), no API key set. Only the providers some role uses can fail the check; the others are shown as "no role uses it". Then lists every role with its agent and `checkRoleAgents()`'s verdict. |
 
 `resume` handles four cases:
@@ -947,6 +965,7 @@ interface AgentAdapter {
   loginHint: string;                    // what to tell the human when the login expired
   doctor(): Promise<DoctorCheck[]>;
   listModels(): Promise<string[] | undefined>; // model ids, checked before a run
+  modelOptions(): Promise<ModelOption[]>;       // models and efforts for `batonix configure`
   run(task: AgentTask): AsyncIterable<AgentEvent>;
   readLog(lines: string[]): AgentEvent[]; // replays a raw log, for `batonix logs`
 }
@@ -959,7 +978,17 @@ models (Claude) and throws when it should but cannot. The Antigravity adapter fi
 not signed in, thrown as `AuthExpired` with the login hint), since a signed-out
 `agy models` may still answer, and only then reads `agy models`, once per process.
 
-`run()` receives an `AgentTask` (folder, task, role instructions, model, tools, timeout,
+`modelOptions()` lists what a human can pick, as `ModelOption`s: a `label`, the `efforts`
+the model takes, `effortRequired` (the model id carries the effort, so "the CLI's default"
+is no choice) and `choose(effort)`, which gives the model id and effort to store. The
+effort levels come from the CLI's own `--help` (`parseEffortLevels` reads the list after
+`--effort`; `KNOWN_EFFORT_LEVELS` when it names none). Claude Code cannot list its models,
+so its options are the aliases `fable`, `opus`, `sonnet`, `haiku`, each with every effort
+as a flag. `agy models` lists one id per model and effort; `groupModelsByEffort` makes one
+option per model (`gemini-4-neon` with `low … xhigh`) whose `choose` puts the effort back
+into the id.
+
+`run()` receives an `AgentTask` (folder, task, role instructions, model, effort, tools, timeout,
 session id, `resume`, extra readable folders) and yields a stream of **normalized events**:
 `session`, `tool`, `text`, `rate_limit`, `done`, `error`. The role node knows only these
 events and does not know which CLI is underneath. `rate_limit` carries the limit `windows`
@@ -992,7 +1021,7 @@ CLIs differ. An adapter gives:
   used-up limit, an expired login, an unknown session or bad launch options;
 - `limitsAfterRun()` when the limit windows must be asked for after the run (`agy`);
   otherwise the windows of the stream's last rate-limit event are used (Claude);
-- `doctor()` and `listModels()`.
+- `doctor()`, `listModels()` and `modelOptions()`.
 
 `run()` is the same for all of them:
 
@@ -1043,6 +1072,7 @@ claude -p "<task>"
   --append-system-prompt "<role instructions>"
   --permission-mode dontAsk                 # anything not allowed is denied, no prompts
   --model opus
+  --effort high                             # if the role has an effort
   --tools Read,Write,Edit,Glob,Grep         # which tools the agent can see at all
   --allowedTools Read,Write,Edit,Glob,Grep  # which ones run without a permission prompt
   --session-id <uuid>   or   --resume <uuid>
@@ -1080,6 +1110,7 @@ agy --print "<role instructions>\n\n---\n\n<task>"   # resumed runs send only th
   --disable-slash-commands         # a prompt is never read as /command or skill
   --settings '{"permissions":{"allow":[…],"deny":[…]}}'   # for this run only, never saved
   --model gemini-4-neon-high       # if the role sets one (`agy models` lists the ids)
+  --effort high                    # if the role sets one apart from the model id
   --conversation <id>              # only when resuming
 ```
 
@@ -1331,6 +1362,9 @@ Cleaning up:
 | Run a project's pipeline again from the start, keeping the git history | `.batonix/checkpoints.db` and `.batonix/journal.json`; the next `batonix resume` starts from the first stage |
 | Free space from old agent logs | `.batonix/runs/*.jsonl` |
 
+The user's own settings, from `batonix configure` or written by hand, are in
+`~/.batonix/config.yaml` (`$BATONIX_CONFIG`): only what differs from default.yaml.
+
 Batonix repo:
 
 ```
@@ -1385,7 +1419,9 @@ end-to-end tests replace the agent CLI:
   feature, a shell-script "test", the implementation, a review), and prints stream-json
   events like claude does.
 - It logs every call to `$FAKE_CLAUDE_STATE/calls.jsonl` (role, folder, prompt, session id,
-  `--resume` or not), so a test can check what each agent was asked.
+  `--resume` or not, `--model`, `--effort`), so a test can check what each agent was asked
+  and on which model and effort. `--help` prints the `--effort` lines of `claude --help`,
+  which `modelOptions()` reads when a role has an effort.
 - `FAKE_CLAUDE_SCENARIO` turns on misbehaviours, each happening once: `review-changes`
   (the first review asks for changes), `developer-incomplete` (the first feature is not
   implemented, so its test fails), `architect-rate-limit` (the Architect hits a limit),
@@ -1402,6 +1438,9 @@ windows and the failure classes. The shared `CliAdapter.run()` (log file, timeou
 binary, exit code, failure classes, `readLog`) is covered by
 `packages/adapters/tests/cli-adapter.test.ts` with a small test stream and a shell script
 standing in for the CLI.
+`batonix configure` is covered by `apps/cli/tests/configure.test.ts`: a scripted
+`Prompter` answers the questions against mocked adapters, and the test reads back the
+`config.yaml` it wrote (`$BATONIX_CONFIG` in a temp folder).
 
 `apps/cli/tests/pipeline.test.ts` runs the real graph, runner, SQLite, git and worktrees with it:
 

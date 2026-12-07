@@ -9,6 +9,7 @@ import { isRoleId, ROLE_IDS, TASK_ROLE_IDS } from "@batonix/core/role-ids";
 import {
   assertRoleAgents,
   checkRoleAgents,
+  describeAgent,
   type RoleAgentCheck,
 } from "@batonix/orchestrator/agent-check";
 import type { CurrentTask, InterruptPayload, StageStatus } from "@batonix/orchestrator/state";
@@ -23,6 +24,7 @@ import {
 import { readUsage, usageFile } from "@batonix/workspace/usage";
 import { Command } from "@langchain/langgraph";
 import { Command as Cli } from "commander";
+import { configure } from "./configure.ts";
 import { drive, handleInterrupt, inspect } from "./runner.ts";
 import { BATONIX_VERSION } from "./version.ts";
 
@@ -98,6 +100,11 @@ cli
   .command("list")
   .description("list all projects in the workspace and where each one stands")
   .action(listAllProjects);
+
+cli
+  .command("configure")
+  .description("choose the agent, model and effort of each role, the gates and the workspace")
+  .action(configureSettings);
 
 cli
   .command("doctor")
@@ -355,6 +362,24 @@ function describeLogEvent(event: AgentEvent): string[] {
   return [];
 }
 
+// --- configure ----------------------------------------------------------------
+
+/** The walk-through, then the same check of the role agents as `doctor`. */
+async function configureSettings() {
+  if (!process.stdin.isTTY) {
+    throw new BatonixError("Fatal", "configure asks questions: run it in an interactive terminal");
+  }
+
+  const outcome = await configure();
+
+  // 130, as for any program stopped with Ctrl+C, so a script sees nothing was saved.
+  if (outcome === "cancelled") process.exitCode = 130;
+  if (outcome !== "saved") return;
+
+  console.log("");
+  showRoleAgents(await checkRoleAgents());
+}
+
 // --- doctor -------------------------------------------------------------------
 
 /** Only the providers the roles use can fail the check; the others are shown for reference. */
@@ -386,7 +411,7 @@ function showRoleAgents(agents: RoleAgentCheck[]) {
   console.log(bold("roles"));
 
   for (const agent of agents) {
-    const who = `${agent.role.padEnd(18)} ${agent.provider}/${agent.model}`;
+    const who = `${agent.role.padEnd(18)} ${describeAgent(agent)}`;
 
     console.log(
       `  ${checkMark(!agent.problem, true)} ${who}  ${dim(agent.problem ?? "")}`.trimEnd(),

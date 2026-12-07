@@ -78,11 +78,13 @@ detailed walkthrough of the code is in [docs/ARCHITECTURE.md](https://github.com
 
 ```bash
 npm install -g batonix --allow-scripts=better-sqlite3
+batonix configure
 batonix doctor
 ```
 
-`batonix doctor` checks that the agent CLIs your roles use are installed and signed in, and
-that no API key is set.
+`batonix configure` walks you through the settings: which agent, model and effort runs
+each role, which gates wait for you, where product repos go. `batonix doctor` checks that
+the agent CLIs your roles use are installed and signed in, and that no API key is set.
 
 <details>
 <summary>Why <code>--allow-scripts=better-sqlite3</code>?</summary>
@@ -158,6 +160,7 @@ npm install -g ./apps/cli --allow-scripts=better-sqlite3
 | `batonix list` | All projects in the workspace and where each one stands |
 | `batonix logs <stage> [project]` | What the agent did in a stage (`architect`, `T-003/developer`, …) |
 | `batonix cost [project]` | Tokens, API-equivalent cost and limit usage by stage, task and model |
+| `batonix configure` | Choose the agent, model and effort of each role, the gates and the workspace |
 | `batonix doctor` | Check that the agent CLIs are installed and no API keys are set |
 
 `[project]` is a name in the workspace or a path. You can leave it out when you are inside
@@ -176,10 +179,19 @@ The default settings are in [`pipelines/default.yaml`](https://github.com/ragham
 - `defaults.agent` and `roles.<id>.agent`: which agent runs each role, as
   `<provider>/<model>`, for example `designer: { agent: antigravity/gemini-4-neon-high }`
   (`agy models` lists the model ids). Only the pipeline names agents, never the role
-  files, and `batonix run` checks them all before it starts. Your own pipeline replaces
-  the default one rather than adding to it, so it needs `defaults.agent` too.
+  files, and `batonix run` checks them all before it starts.
+- `defaults.effort` and `roles.<id>.effort`: the reasoning effort passed as `--effort`
+  (`low` … `max`, whatever the CLI offers). A role with its own agent does not take the
+  default effort. Antigravity model ids already include the effort.
 
-To use your own settings, copy that file, edit it, and point Batonix to it:
+`batonix configure` shows a summary at the end and saves only when you pick "Save" (Esc or
+Ctrl+C at any question quits without saving). It writes `~/.batonix/config.yaml`: only what differs
+from the defaults, laid over them key by key, so you can also edit it by hand. To give a
+role the default agent although the defaults give it its own, set its `agent` to `null`.
+
+To replace the settings completely, for example for a one-off run, point Batonix to a whole
+pipeline file of your own (it then ignores `~/.batonix/config.yaml` and needs
+`defaults.agent`):
 
 ```bash
 export BATONIX_PIPELINE=~/my-pipeline.yaml

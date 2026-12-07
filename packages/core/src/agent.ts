@@ -20,6 +20,8 @@ export interface AgentTask {
   /** Role instructions (layer 2), appended to the agent's own system prompt. */
   systemPrompt: string;
   model?: string;
+  /** Reasoning effort ("high"); undefined = the CLI's own default. */
+  effort?: string;
   allowedTools?: string[];
   timeoutMs: number;
   /** Session to create (resume=false) or continue (resume=true). */
@@ -83,6 +85,18 @@ export interface DoctorCheck {
   detail: string;
 }
 
+/** A model as `batonix configure` offers it, with the efforts it takes. */
+export interface ModelOption {
+  /** Shown in the menu: "opus", "gemini-4-neon". */
+  label: string;
+  /** Efforts this model takes; empty = no effort to choose. */
+  efforts: string[];
+  /** The model id carries the effort, so "the CLI's default effort" is no choice. */
+  effortRequired: boolean;
+  /** The model id and the effort to store for a chosen effort. */
+  choose(effort?: string): { model: string; effort?: string };
+}
+
 export interface AgentAdapter {
   readonly id: ProviderId;
   readonly capabilities: { resume: boolean };
@@ -95,6 +109,11 @@ export interface AgentAdapter {
    * list them but cannot, such as a missing binary.
    */
   listModels(): Promise<string[] | undefined>;
+  /**
+   * The models and efforts a human can pick in `batonix configure`, and how the
+   * effort of an already chosen model is checked. Throws like `listModels`.
+   */
+  modelOptions(): Promise<ModelOption[]>;
   /** Runs one agent session; always ends with exactly one `done` or `error` event. */
   run(task: AgentTask): AsyncIterable<AgentEvent>;
   /**

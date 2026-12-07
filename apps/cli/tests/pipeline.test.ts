@@ -22,7 +22,8 @@ writeFileSync(
   pipeline,
   [
     `workspace: ${workspace}`,
-    "defaults: { agent: claude/sonnet, transient_retries: 0, max_tasks: 2 }",
+    "defaults: { agent: claude/sonnet, effort: high, transient_retries: 0, max_tasks: 2 }",
+    "roles: { architect: { agent: claude/opus, effort: max }, designer: { agent: claude/haiku } }",
     "gates: { prd: false, arch: false, tasks: false }",
     `brief: "${PIPELINE_BRIEF}"`,
   ].join("\n"),
@@ -40,6 +41,8 @@ interface FakeCall {
   prompt: string;
   sessionId: string;
   resume: boolean;
+  model: string;
+  effort: string;
 }
 
 let stateDir = "";
@@ -107,6 +110,23 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
 
     expect(existsSync(join(project.dir, "docs/reports/review-T-002.md"))).toBe(true);
     expect(existsSync(`${project.dir}.worktrees/T-002`)).toBe(false);
+  });
+
+  it("runs each role on its model and effort from the pipeline", async () => {
+    const project = newProject("efforts");
+
+    await drive(project, { projectDir: project.dir });
+
+    const agentOf = (role: string) => {
+      const { model, effort } = callsOf(role)[0] ?? {};
+
+      return { model, effort };
+    };
+
+    expect(agentOf("Business Analyst")).toEqual({ model: "sonnet", effort: "high" });
+    expect(agentOf("Architect")).toEqual({ model: "opus", effort: "max" });
+    // Its own agent and no effort of its own: the default effort is for another model.
+    expect(agentOf("Designer")).toEqual({ model: "haiku", effort: "" });
   });
 
   it("records the usage of every agent run in the ledger", async () => {

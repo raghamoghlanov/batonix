@@ -248,6 +248,7 @@ function buildAgentTask(stage: Stage, run: StageRun): AgentTask {
     prompt: promptFor(stage, run, resume),
     systemPrompt: stage.role.instructions,
     model: stage.role.model,
+    effort: stage.role.effort,
     allowedTools: stage.role.allowedTools,
     timeoutMs: stage.role.timeoutMs,
     sessionId: run.entry.sessionId,

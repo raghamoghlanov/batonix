@@ -7,6 +7,7 @@ import {
   type AgentStream,
   CliAdapter,
   type LimitWindows,
+  parseEffortLevels,
   type RunResult,
 } from "../src/cli-adapter.ts";
 
@@ -58,6 +59,10 @@ class TestAdapter extends CliAdapter {
 
   async listModels() {
     return undefined;
+  }
+
+  async modelOptions() {
+    return [];
   }
 
   protected newStream(): TestStream {
@@ -179,5 +184,30 @@ describe("CliAdapter.readLog", () => {
 
   it("yields nothing for lines in another format", () => {
     expect(adapter.readLog(['{"type":"system"}'])).toEqual([]);
+  });
+});
+
+describe("parseEffortLevels", () => {
+  it("reads Claude Code's list, wrapped onto the next line", () => {
+    const help = [
+      "  --effort <level>                      Effort level for the current session",
+      "                                        (low, medium, high, xhigh, max)",
+      "  --environment <environment_id>        Create a new cloud session (on demand)",
+    ].join("\n");
+
+    expect(parseEffortLevels(help)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+  });
+
+  it("reads agy's list", () => {
+    const help = [
+      "  --effort                        Reasoning effort for the current CLI session (low|medium|high)",
+      "  -i                              Short alias for --prompt-interactive",
+    ].join("\n");
+
+    expect(parseEffortLevels(help)).toEqual(["low", "medium", "high"]);
+  });
+
+  it("gives undefined when the help has no --effort", () => {
+    expect(parseEffortLevels("  --model <model>  Model (an alias)")).toBeUndefined();
   });
 });

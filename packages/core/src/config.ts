@@ -7,6 +7,12 @@ import { z } from "zod";
 import { PROVIDER_IDS, type ProviderId } from "./agent.ts";
 import { BatonixError } from "./errors.ts";
 import { ROLE_IDS, type RoleId } from "./role-ids.ts";
+import {
+  mergeSettings,
+  readBundledSettings,
+  readUserConfig,
+  userConfigFile,
+} from "./user-config.ts";
 
 /** Which agent CLI runs a role, and on which of its models. */
 export interface AgentRef {
@@ -34,6 +40,8 @@ const AgentRefText = z.string().transform((text, ctx): AgentRef => {
 /** Strict: a key the schema does not know (such as an old `model:`) is an error, not ignored. */
 const RoleOverride = z.strictObject({
   agent: AgentRefText.optional(),
+  /** Reasoning effort ("high"); the provider decides which values exist. */
+  effort: z.string().min(1).optional(),
   max_attempts: z.number().int().positive().optional(),
   timeout_minutes: z.number().positive().optional(),
 });
@@ -43,6 +51,8 @@ const PipelineConfig = z.object({
   defaults: z.strictObject({
     /** The agent of every role that `roles` does not give its own. */
     agent: AgentRefText,
+    /** The effort of every role that takes the default agent; unset = the CLI's own default. */
+    effort: z.string().min(1).optional(),
     max_attempts: z.number().int().positive().default(3),
     timeout_minutes: z.number().positive().default(30),
     transient_retries: z.number().int().nonnegative().default(3),
@@ -66,18 +76,40 @@ export type RoleOverride = z.infer<typeof RoleOverride>;
 
 let cached: PipelineConfig | undefined;
 
+/**
+ * $BATONIX_PIPELINE alone when set (tests, fake and smoke runs); else the
+ * bundled default.yaml with the user's ~/.batonix/config.yaml laid over it.
+ */
 export function loadPipelineConfig(): PipelineConfig {
-  if (cached) return cached;
-
-  const file = process.env.BATONIX_PIPELINE ?? DEFAULT_PIPELINE;
-  cached = parsePipelineConfig(readFileSync(file, "utf8"), file);
+  cached ??= readPipelineConfig();
 
   return cached;
 }
 
+/** The next `loadPipelineConfig` reads the files again, e.g. after `batonix configure`. */
+export function resetPipelineConfigCache(): void {
+  cached = undefined;
+}
+
+function readPipelineConfig(): PipelineConfig {
+  const pipeline = process.env.BATONIX_PIPELINE;
+
+  if (pipeline) return parsePipelineConfig(readFileSync(pipeline, "utf8"), pipeline);
+
+  const user = readUserConfig();
+
+  if (!user) return parseSettings(readBundledSettings(), DEFAULT_PIPELINE);
+
+  return parseSettings(mergeSettings(readBundledSettings(), user), userConfigFile());
+}
+
 /** The text of a pipeline yaml → settings with defaults filled in; throws Fatal on invalid settings. */
 export function parsePipelineConfig(yamlText: string, file = "pipeline yaml"): PipelineConfig {
-  const parsed = PipelineConfig.safeParse(parseYamlString(yamlText) ?? {});
+  return parseSettings(parseYamlString(yamlText) ?? {}, file);
+}
+
+function parseSettings(settings: unknown, file: string): PipelineConfig {
+  const parsed = PipelineConfig.safeParse(settings);
 
   if (!parsed.success) {
     throw new BatonixError("Fatal", `invalid ${file}:\n${z.prettifyError(parsed.error)}`);
@@ -104,6 +136,19 @@ function isProviderId(value: string): value is ProviderId {
 /** The agent of a role: its own from `roles`, else the pipeline's default. */
 export function roleAgent(config: PipelineConfig, role: RoleId): AgentRef {
   return config.roles[role]?.agent ?? config.defaults.agent;
+}
+
+/**
+ * The effort of a role: its own, else the default one, but only while the role
+ * keeps the default agent: an effort chosen for one model says nothing about another.
+ */
+export function roleEffort(config: PipelineConfig, role: RoleId): string | undefined {
+  const override = config.roles[role];
+
+  if (override?.effort) return override.effort;
+  if (override?.agent) return undefined;
+
+  return config.defaults.effort;
 }
 
 export function workspaceDir(override?: string): string {

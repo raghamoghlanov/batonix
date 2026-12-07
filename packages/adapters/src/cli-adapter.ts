@@ -5,8 +5,10 @@ import type {
   AgentUsage,
   DoctorCheck,
   LimitWindow,
+  ModelOption,
   ProviderId,
 } from "@batonix/core/agent";
+import { runCommand } from "@batonix/core/child-env";
 import { BatonixError } from "@batonix/core/errors";
 import {
   type AgentProcess,
@@ -106,6 +108,8 @@ export abstract class CliAdapter implements AgentAdapter {
   abstract doctor(): Promise<DoctorCheck[]>;
 
   abstract listModels(): Promise<string[] | undefined>;
+
+  abstract modelOptions(): Promise<ModelOption[]>;
 
   /** A reader for one run; `model` is the model the task asked for, if any. */
   protected abstract newStream(model?: string): AgentStream;
@@ -208,6 +212,38 @@ function resultEvent(result: RunResult): AgentEvent {
     durationMs: result.usage?.durationMs,
     usage: result.usage,
   };
+}
+
+// --- Effort -------------------------------------------------------------------
+
+/** What both CLIs offered when this was written; used when `--help` names none. */
+export const KNOWN_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+
+/** `--effort <level>` when the task asks for one. */
+export function effortArgs(task: AgentTask): string[] {
+  return task.effort ? ["--effort", task.effort] : [];
+}
+
+/**
+ * The effort levels a CLI's `--help` lists for `--effort`: "(low, medium, high)"
+ * in Claude Code, "(low|medium|high)" in agy. Undefined when the help names none.
+ */
+export function parseEffortLevels(help: string): string[] | undefined {
+  const description = /--effort\b([\s\S]*?)(?=\n\s*-{1,2}[a-z]|$)/.exec(help)?.[1] ?? "";
+  const list = /\(([^)]*)\)/.exec(description)?.[1];
+  const levels = list
+    ?.split(/[,|]/)
+    .map((level) => level.trim())
+    .filter(Boolean);
+
+  return levels && levels.length > 0 ? levels : undefined;
+}
+
+/** The effort levels `<bin> --help` lists, else the known ones. */
+export async function readEffortLevels(bin: string): Promise<string[]> {
+  const help = await runCommand(bin, ["--help"]);
+
+  return parseEffortLevels(help.stdout) ?? KNOWN_EFFORT_LEVELS;
 }
 
 // --- Failure classification ---------------------------------------------------

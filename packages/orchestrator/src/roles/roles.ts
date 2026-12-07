@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROLES_DIR } from "@batonix/assets";
 import type { ProviderId } from "@batonix/core/agent";
-import { loadPipelineConfig, type PipelineConfig, roleAgent } from "@batonix/core/config";
+import {
+  loadPipelineConfig,
+  type PipelineConfig,
+  roleAgent,
+  roleEffort,
+} from "@batonix/core/config";
 import { BatonixError } from "@batonix/core/errors";
 import { ROLE_IDS, type RoleId } from "@batonix/core/role-ids";
 import { parse as parseYamlString } from "yaml";
@@ -35,6 +40,8 @@ export interface RoleSpec {
   /** From the pipeline: `roles.<id>.agent`, else `defaults.agent`. */
   provider: ProviderId;
   model: string;
+  /** From the pipeline: see `roleEffort`; undefined = the CLI's default. */
+  effort?: string;
   allowedTools: string[];
   inputs: string[];
   outputs: string[];
@@ -98,6 +105,7 @@ function withPipelineSettings(
     title: fm.title,
     provider: agent.provider,
     model: agent.model,
+    effort: roleEffort(config, fm.id),
     allowedTools: fm.allowed_tools,
     inputs: fm.inputs,
     outputs: fm.outputs,

@@ -11,7 +11,8 @@
     "./config": "./src/config.ts",
     "./errors": "./src/errors.ts",
     "./progress": "./src/progress.ts",
-    "./role-ids": "./src/role-ids.ts"
+    "./role-ids": "./src/role-ids.ts",
+    "./user-config": "./src/user-config.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

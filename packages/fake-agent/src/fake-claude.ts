@@ -4,7 +4,7 @@
  * spending a subscription. The adapter starts it instead of claude when
  * BATONIX_CLAUDE_BIN points here.
  *
- * It reads the same arguments claude gets, finds the role from the
+ * It reads the same arguments claude gets (and answers `--help`), finds the role from the
  * "# Role: …" line of the system prompt, writes a canned result for that role
  * into the working directory and prints stream-json events like claude does.
  *
@@ -31,6 +31,8 @@ interface Call {
   prompt: string;
   sessionId: string;
   resume: boolean;
+  model: string;
+  effort: string;
 }
 
 const DOCUMENTS: Record<string, { output: string; template: string }> = {
@@ -55,12 +57,28 @@ const RUN_USAGE = {
   costUSD: 0.25,
 };
 
-const call = readCall(process.argv.slice(2));
+const args = process.argv.slice(2);
 
-logCall(call);
-emit({ type: "system", subtype: "init", session_id: call.sessionId, model: "fake" });
+if (args.includes("--help")) printHelp();
+else actAsClaude(readCall(args));
 
-if (!misbehave(call.role)) succeed(call);
+/** The `--effort` lines of `claude --help`, which `batonix` reads for the effort levels. */
+function printHelp(): void {
+  console.log(
+    [
+      "  --effort <level>                      Effort level for the current session",
+      "                                        (low, medium, high, xhigh, max)",
+      "  --model <model>                       Model for the current session",
+    ].join("\n"),
+  );
+}
+
+function actAsClaude(call: Call): void {
+  logCall(call);
+  emit({ type: "system", subtype: "init", session_id: call.sessionId, model: "fake" });
+
+  if (!misbehave(call.role)) succeed(call);
+}
 
 function succeed(call: Call): void {
   act(call);
@@ -105,6 +123,8 @@ function readCall(args: string[]): Call {
     prompt: valueAfter(args, "-p"),
     sessionId: resumeId || valueAfter(args, "--session-id"),
     resume: Boolean(resumeId),
+    model: valueAfter(args, "--model"),
+    effort: valueAfter(args, "--effort"),
   };
 }
 
