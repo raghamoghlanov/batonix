@@ -76,6 +76,19 @@ describe("saveUserConfig", () => {
     });
   });
 
+  it("writes key: null into a mapping the file already has, never a bare ? key", () => {
+    const file = join(dir, "existing-role.yaml");
+
+    writeFileSync(file, "roles:\n  business-analyst:\n    effort: medium\n");
+    saveUserConfig({ ...bundledAnswers(), roles: { "business-analyst": {} } }, file);
+
+    const text = readFileSync(file, "utf8");
+
+    expect(text).not.toContain("?");
+    expect(text).toContain("agent: null # not default.yaml's value");
+    expect(readUserConfig(file)).toEqual({ roles: { "business-analyst": { agent: null } } });
+  });
+
   it("keeps the comments and keys it does not answer", () => {
     const file = join(dir, "comments.yaml");
 

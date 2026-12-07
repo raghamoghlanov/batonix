@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_PIPELINE } from "@batonix/assets";
-import { Document, parseDocument, parse as parseYamlString } from "yaml";
+import { Document, type Node, parseDocument, parse as parseYamlString } from "yaml";
 import { BatonixError } from "./errors.ts";
 import type { RoleId } from "./role-ids.ts";
 
@@ -137,12 +137,22 @@ function setOverride(doc: Document, path: SettingPath, value: unknown, bundled: 
   }
 
   if (value === undefined) {
-    doc.setIn(path, null);
+    doc.setIn(path, removedValue(doc));
 
     return;
   }
 
-  doc.setIn(path, value);
+  // A node, not a plain value: a plain null added to an existing mapping prints as "? key".
+  doc.setIn(path, doc.createNode(value));
+}
+
+/** `null # not default.yaml's value`, so a reader sees why the line is there. */
+function removedValue(doc: Document): Node {
+  const node = doc.createNode(null);
+
+  node.comment = " not default.yaml's value";
+
+  return node;
 }
 
 /** Removes `path` and its empty children: `roles: { architect: {} }` says nothing. */
