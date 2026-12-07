@@ -78,6 +78,11 @@ export function parseJsonLine(line: string): Record<string, unknown> | undefined
   }
 }
 
+/** A JSON object field read as a record; anything else reads as an empty one. */
+export function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
 export function errorEvent(error: BatonixError, usage?: AgentUsage): AgentEvent {
   return { type: "error", error, usage };
 }

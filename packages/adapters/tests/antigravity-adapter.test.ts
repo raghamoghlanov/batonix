@@ -5,14 +5,17 @@ import type { AgentTask } from "@batonix/core/agent";
 import { loadPipelineConfig } from "@batonix/core/config";
 import { describe, expect, it } from "vitest";
 import {
+  AGY_FAILURE_PATTERNS,
   AntigravityAdapter,
   AntigravityStream,
-  classifyAntigravityFailure,
-  parseModels,
-  parseQuota,
   permissionRules,
   promptText,
 } from "../src/antigravity.ts";
+import { parseModels, parseQuota } from "../src/antigravity-account.ts";
+import { type CliFailure, classifyCliFailure } from "../src/cli-adapter.ts";
+
+const classifyAntigravityFailure = (failure: CliFailure) =>
+  classifyCliFailure("agy", AGY_FAILURE_PATTERNS, failure);
 
 const CONVERSATION = "abdbe197-6068-4e51-84b6-ae440a0c0cf8";
 
@@ -123,7 +126,7 @@ describe("AntigravityStream", () => {
 
     const limits = { antigravity_gemini_five_hour: { utilization: 0.1, resetsAt: 1796476200 } };
 
-    expect(stream.usage(limits)).toEqual({
+    expect(stream.result(limits)?.usage).toEqual({
       models: {
         "gemini-4-neon-low": {
           inputTokens: 16749,
@@ -139,8 +142,27 @@ describe("AntigravityStream", () => {
     });
   });
 
-  it("knows no usage without a result event", () => {
-    expect(new AntigravityStream().usage()).toBeUndefined();
+  it("falls back to the task's model when init names none", () => {
+    const stream = new AntigravityStream("gemini-4-neon-high");
+
+    for (const record of REAL_RUN.slice(1)) stream.read(record);
+
+    expect(Object.keys(stream.result()?.usage?.models ?? {})).toEqual(["gemini-4-neon-high"]);
+  });
+
+  it("reports an early end as a failure with its reason", () => {
+    const stream = new AntigravityStream();
+
+    stream.read({
+      event: "result",
+      result: { status: "SUCCESS", finished_reason: "print_timeout" },
+    });
+
+    expect(stream.result()).toMatchObject({ ok: false, text: "print_timeout: SUCCESS" });
+  });
+
+  it("knows no result without a result event", () => {
+    expect(new AntigravityStream().result()).toBeUndefined();
   });
 });
 

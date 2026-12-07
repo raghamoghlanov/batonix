@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ClaudeAdapter, classifyClaudeFailure, parseClaudeEvent, runUsage } from "../src/claude.ts";
+import {
+  CLAUDE_FAILURE_PATTERNS,
+  ClaudeAdapter,
+  ClaudeStream,
+  parseClaudeEvent,
+} from "../src/claude.ts";
+import { type CliFailure, classifyCliFailure } from "../src/cli-adapter.ts";
+
+const classifyClaudeFailure = (failure: CliFailure) =>
+  classifyCliFailure("claude", CLAUDE_FAILURE_PATTERNS, failure);
 
 describe("parseClaudeEvent", () => {
   it("maps init to a session event", () => {
@@ -49,7 +58,7 @@ describe("parseClaudeEvent", () => {
   });
 });
 
-describe("runUsage", () => {
+describe("ClaudeStream", () => {
   const modelUsage = (costUSD: number, outputTokens: number) => ({
     "claude-sonnet": {
       inputTokens: 4,
@@ -60,25 +69,41 @@ describe("runUsage", () => {
     },
   });
 
-  it("takes this run's usage, not the session totals, and the last limit windows", () => {
-    const usage = runUsage({
-      result: {
-        type: "result",
-        subtype: "success",
-        is_error: false,
-        num_turns: 2,
-        duration_ms: 7850,
-        modelUsage: modelUsage(3.02, 900),
-        model_usage_since_last_result: modelUsage(1.43, 716),
-      },
-      rateLimit: {
-        type: "rate_limit",
-        status: "allowed",
-        windows: { five_hour: { utilization: 0.57 } },
-      },
+  const rateLimitLine = {
+    type: "rate_limit_event",
+    rate_limit_info: {
+      status: "allowed",
+      rateLimitType: "five_hour",
+      unifiedWindows: { five_hour: { utilization: 0.57 } },
+    },
+  };
+
+  it("keeps the result line and the last rate-limit event out of the events", () => {
+    const stream = new ClaudeStream();
+    const events = [
+      rateLimitLine,
+      { type: "result", subtype: "success", is_error: false, result: "ok" },
+    ].flatMap((record) => stream.read(record));
+
+    expect(events.map((event) => event.type)).toEqual(["rate_limit"]);
+    expect(stream.rateLimit?.windows).toEqual({ five_hour: { utilization: 0.57 } });
+    expect(stream.result()).toMatchObject({ ok: true, text: "ok" });
+  });
+
+  it("takes this run's usage, not the session totals, with the given limit windows", () => {
+    const stream = new ClaudeStream();
+
+    stream.read({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      num_turns: 2,
+      duration_ms: 7850,
+      modelUsage: modelUsage(3.02, 900),
+      model_usage_since_last_result: modelUsage(1.43, 716),
     });
 
-    expect(usage).toEqual({
+    expect(stream.result({ five_hour: { utilization: 0.57 } })?.usage).toEqual({
       models: {
         "claude-sonnet": {
           inputTokens: 4,
@@ -95,20 +120,28 @@ describe("runUsage", () => {
   });
 
   it("falls back to the session totals when the CLI has no per-run usage", () => {
-    const usage = runUsage({
-      result: {
-        type: "result",
-        subtype: "success",
-        is_error: false,
-        modelUsage: modelUsage(2, 10),
-      },
+    const stream = new ClaudeStream();
+
+    stream.read({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      modelUsage: modelUsage(2, 10),
     });
 
-    expect(usage?.models["claude-sonnet"]?.costUsd).toBe(2);
+    expect(stream.result()?.usage?.models["claude-sonnet"]?.costUsd).toBe(2);
   });
 
-  it("is unknown without a result line", () => {
-    expect(runUsage({})).toBeUndefined();
+  it("reports a failed result with its text, or its subtype when there is none", () => {
+    const stream = new ClaudeStream();
+
+    stream.read({ type: "result", subtype: "error_max_turns", is_error: true });
+
+    expect(stream.result()).toMatchObject({ ok: false, text: "error_max_turns" });
+  });
+
+  it("knows no result without a result line", () => {
+    expect(new ClaudeStream().result()).toBeUndefined();
   });
 });
 
@@ -236,7 +269,7 @@ describe("ClaudeAdapter.readLog", () => {
     expect(adapter.readLog(lines)).toEqual([
       { type: "session", sessionId: "s-1", model: "opus" },
       { type: "tool", name: "Read", detail: "a.md" },
-      { type: "done", summary: "done", durationMs: undefined },
+      expect.objectContaining({ type: "done", summary: "done" }),
     ]);
   });
 

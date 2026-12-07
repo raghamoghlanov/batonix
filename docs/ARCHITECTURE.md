@@ -150,9 +150,11 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/orchestrator/src/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
 | `packages/orchestrator/src/budget.ts` | The subscription budget: which limit window is used past its threshold. |
 | `packages/orchestrator/src/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `batonix cost`. |
-| `packages/adapters/src/claude.ts` | The Claude Code implementation. |
-| `packages/adapters/src/antigravity.ts` | The Antigravity CLI (`agy`) implementation. |
-| `packages/adapters/src/process.ts` | Process plumbing both adapters share: spawn, JSON lines, timeout, exit. |
+| `packages/adapters/src/cli-adapter.ts` | `CliAdapter`, the base class of every adapter that runs an agent CLI headless: the shared `run()` and `readLog()`, the `AgentStream` interface each CLI implements, and `classifyCliFailure`. |
+| `packages/adapters/src/claude.ts` | The Claude Code implementation: command line, `ClaudeStream`, error patterns. |
+| `packages/adapters/src/antigravity.ts` | The Antigravity CLI (`agy`) implementation: command line and permission rules, `AntigravityStream`, error patterns. |
+| `packages/adapters/src/antigravity-account.ts` | What `agy` tells about the account for free: its models (`agy models`) and quota (`agy usage --json`). |
+| `packages/adapters/src/process.ts` | Process plumbing under `CliAdapter`: spawn, JSON lines, timeout, exit. |
 | `packages/adapters/src/registry.ts` | Map of "provider id → adapter". |
 | `packages/workspace/src/project.ts` | Creating and finding product repos. |
 | `packages/workspace/src/git.ts` | git wrappers: commit, reset, HEAD, branches, changed files. |
@@ -228,8 +230,11 @@ graph TD
   pausenode --> journal
   registry --> claude[adapters/claude.ts]
   registry --> antigravity[adapters/antigravity.ts]
-  claude --> process[adapters/process.ts]
-  antigravity --> process
+  claude --> cliadapter[adapters/cli-adapter.ts]
+  antigravity --> cliadapter
+  antigravity --> account[adapters/antigravity-account.ts]
+  cliadapter --> process[adapters/process.ts]
+  account --> env
   process --> env[core/child-env.ts]
   claude --> env
   antigravity --> env
@@ -950,7 +955,7 @@ interface AgentAdapter {
 The `agent` values of the pipeline yaml (`"<provider>/<model>"`) take their provider list
 from `PROVIDER_IDS`. `listModels()` returns `undefined` when the CLI cannot list its
 models (Claude) and throws when it should but cannot. The Antigravity adapter first asks
-`signInProblem()` (the free `agy usage --json`: a missing binary, or no readable quota =
+`signInProblem()` (`antigravity-account.ts`) (the free `agy usage --json`: a missing binary, or no readable quota =
 not signed in, thrown as `AuthExpired` with the login hint), since a signed-out
 `agy models` may still answer, and only then reads `agy models`, once per process.
 
@@ -970,12 +975,57 @@ conversation id, which its `session` event reports. Either way the stage runner 
 id of the first `session` event in the journal (`markSessionStarted`) and passes it back
 with `resume: true`.
 
-### process.ts: what both adapters share
+### cli-adapter.ts: what every CLI adapter shares
+
+Both adapters extend `CliAdapter`, so they have the same parts and differ only where their
+CLIs differ. An adapter gives:
+
+- `buildArgs(task)`: the command line;
+- `newStream(model?)`: a fresh `AgentStream` that reads one run's stream-json lines:
+  `read(record)` turns a line into normalized events, `isResult(record)` says whether the
+  line is the run's final result, `result(limits)` gives that result as a `RunResult`
+  (`ok`, the reply or what went wrong, the run's `usage`), and `rateLimit` holds the last
+  rate-limit event when the CLI sends them;
+- `failurePatterns`: which error texts mean a used-up limit, an expired login, an unknown
+  session or bad launch options;
+- `limitsAfterRun()` when the limit windows must be asked for after the run (`agy`);
+  otherwise the windows of the stream's last rate-limit event are used (Claude);
+- `doctor()` and `listModels()`.
+
+`run()` is the same for all of them:
+
+1. Starts the CLI with `spawnAgent` (an environment without API keys), and sets up
+   `waitForExit`, `collectStderr` and `killAfter` (the timeout) from `process.ts`.
+2. `readJsonLines` appends every stdout line to `.batonix/runs/<role>.jsonl`, and the
+   stream turns each JSON line into events, which are yielded as they come.
+3. After exit the limit windows are read (`limitsAfterRun()` or the stream's last
+   rate-limit event).
+4. `finalEvent` turns what is known into exactly one last event: spawn failure → `Fatal`
+   (`<cli> CLI not found` for a missing binary), timeout → `Transient(timeout)`, an `ok`
+   result with exit code 0 → `done` with the reply, anything else → `classifyCliFailure()`
+   over the result's text and stderr: a `rejected` rate-limit event or the `rateLimit`
+   pattern → `RateLimit` (reset at the event's `resetsAt`, else at the earliest used-up
+   window); `login` → `AuthExpired` with the adapter's `loginHint`; `sessionNotFound` →
+   `Transient(session_not_found)`; `badOptions` → `Fatal`; the rest → `Transient`. Both
+   `done` and `error` carry the result's `usage`.
+
+`readLog()` replays a stage log through a fresh stream: each line's events, and for each
+result line a `done` or `error`. Lines in another adapter's format yield nothing, which is
+how `batonix logs` finds the adapter that wrote a log.
+
+Agent CLIs also speak ACP (Agent Client Protocol: `agy acp`; Claude Code only through the
+separate Agent SDK based `claude-agent-acp`), but ACP does not carry what Batonix relies on
+(per-run tokens, limit windows, a session id chosen up front), so adapters run the CLIs'
+own headless modes. An ACP-based adapter would be a second base class next to `CliAdapter`
+with the same `AgentStream`.
+
+### process.ts: process plumbing
 
 `spawnAgent` (stdin closed, `childEnv()`), `waitForExit`, `collectStderr`, `killAfter` (the
 timeout, `SIGTERM`), `readJsonLines` (stdout line by line, every line appended raw to the
-stage log, JSON records yielded), `parseJsonLine`, `errorEvent`, `timeoutError`,
-`spawnFailure` (missing binary → `Fatal`) and `lastLines` (the short error text).
+stage log, JSON records yielded), `parseJsonLine`, `asRecord`, `errorEvent`,
+`timeoutError`, `spawnFailure` (missing binary → `Fatal`) and `lastLines` (the short error
+text).
 
 ### claude.ts: the Claude Code implementation
 
@@ -995,26 +1045,15 @@ claude -p "<task>"
 `--session-id` lets us **choose the session id up front**, so resuming does not depend on
 parsing anything from the output: the id is already in the journal.
 
-`run()`:
-
-1. Starts `claude` with `spawnAgent` (an environment without API keys), and sets up
-   `waitForExit`, `collectStderr` and `killAfter` (the timeout) from `process.ts`.
-2. `readEvents` reads the JSON lines (`readJsonLines` appends each to
-   `.batonix/runs/<role>.jsonl`) and yields events from `parseClaudeEvent()`
-   (`system/init` → `session`, `tool_use` → `tool`, `rate_limit_event` → `rate_limit`).
-   The final `result` line and the last rate-limit event are kept in a `StreamOutcome`.
-3. `finalEvent` turns the outcome into exactly one last event: spawn failure → `Fatal`,
-   timeout → `Transient(timeout)`, a successful `result` → `done`, anything else →
-   `classifyClaudeFailure()`, which matches the error text against named patterns
-   (`RATE_LIMIT_TEXT`, `LOGIN_TEXT`, `SESSION_NOT_FOUND_TEXT`, `BAD_OPTIONS_TEXT`) and the
-   last rate-limit event. Both `done` and `error` get `runUsage(outcome)`: the per-model
-   tokens and `$` from the result's `model_usage_since_last_result` (this run only; the
-   result's `total_cost_usd` and `modelUsage` are session totals that grow with every
-   `--resume`, used only when the per-run field is missing), `num_turns`, `duration_ms`, and
-   the windows of the last rate-limit event.
-
-`readLog` replays a stage log with the same `parseClaudeEvent`, turning `result` lines into
-`done` or `error`.
+`ClaudeStream` reads the lines with `parseClaudeEvent()` (`system/init` → `session`,
+`tool_use` → `tool`, `text` → `text`, `rate_limit_event` → `rate_limit` with its `windows`)
+and keeps the final `result` line and the last rate-limit event. Its `result()` is `ok`
+for `subtype: "success"` without `is_error`; the usage is the per-model tokens and `$`
+from the result's `model_usage_since_last_result` (this run only; the result's
+`total_cost_usd` and `modelUsage` are session totals that grow with every `--resume`, used
+only when the per-run field is missing), `num_turns`, `duration_ms`, and the windows of the
+last rate-limit event. `CLAUDE_FAILURE_PATTERNS` holds Claude's error texts (usage limit,
+`/login`, `No conversation found`, unknown options or model).
 
 ### antigravity.ts: the Antigravity CLI implementation
 
@@ -1040,35 +1079,31 @@ rule `command(git diff)`; any other command would need an approval a headless ru
 get, so `agy` denies it. Each `readableDirs` entry becomes `read_file(<dir>)`. An empty
 tool list sets no limits, as with Claude.
 
-`run()`:
+`AntigravityStream` reads the JSON lines: `init` → `session` (the conversation id and
+model), the first `step_update` of a `tool` step → `tool` (`tool_name`, and the path or
+command from `tool_info.parameters`), the `text_delta`s of an `agent_response` step are
+joined and reported as one `text` once the step is done. The `result` event is kept. Its
+`result()` is `ok` for `status: "SUCCESS"` without a `finished_reason` (otherwise the
+reason and error are the failure text); the usage is input, output plus
+thinking tokens and cache reads under the model of the `init` event (or the task's model),
+`num_turns`, `duration_seconds`, and the quota windows. `agy` reports no price, so
+`costUsd` is 0.
 
-1. Starts `agy` with the `process.ts` helpers, like the Claude adapter.
-2. `AntigravityStream` reads the JSON lines: `init` → `session` (the conversation id and
-   model), the first `step_update` of a `tool` step → `tool` (`tool_name`, and the path or
-   command from `tool_info.parameters`), the `text_delta`s of an `agent_response` step are
-   joined and reported as one `text` once the step is done. The `result` event is kept.
-3. After exit `readQuota` runs `agy usage --json`, which answers without an agent turn and
-   spends no quota. agy splits the quota into model groups, each with a 5-hour and a
-   weekly bucket: `gemini-5h`, `gemini-weekly` for Gemini models, `3p-5h`, `3p-weekly`
-   ("third-party": Claude and GPT inside agy). `parseQuota` turns each bucket into a limit
-   window named like Claude's with the provider and group in front:
-   `antigravity_gemini_five_hour`, `antigravity_gemini_seven_day`,
-   `antigravity_other_five_hour`, `antigravity_other_seven_day`, with
-   `utilization = 1 − remaining_fraction`. The prefix keeps them apart from Claude's own
-   `five_hour` / `seven_day`; a bucket agy adds later keeps its id
-   (`antigravity_<id>`).
-4. `finalEvent`: spawn failure → `Fatal`, timeout → `Transient(timeout)`, exit code 0 with
-   `status: "SUCCESS"` and no `finished_reason` → `done` with the `response`; anything else
-   → `classifyAntigravityFailure()` over the result's error and stderr (where `agy` writes
-   an `AGY_ERROR: {…}` line): `RATE_LIMIT_TEXT` (`usage limit reached`,
-   `RESOURCE_EXHAUSTED`, 429 …) → `RateLimit`, reset at the earliest used-up window;
-   `LOGIN_TEXT` → `AuthExpired`; `conversation "<id>" not found` →
-   `Transient(session_not_found)`; unknown flags or model → `Fatal`; the rest → `Transient`.
-   The usage of both comes from the `result`: input, output plus thinking tokens and cache
-   reads under the model of the `init` event, `num_turns`, `duration_seconds`, and the quota
-   windows. `agy` reports no price, so `costUsd` is 0.
+After a run `limitsAfterRun()` calls `readQuota` (`antigravity-account.ts`): `agy usage
+--json` answers without an agent turn and spends no quota. agy splits the quota into model groups, each with a 5-hour and a
+weekly bucket: `gemini-5h`, `gemini-weekly` for Gemini models, `3p-5h`, `3p-weekly`
+("third-party": Claude and GPT inside agy). `parseQuota` turns each bucket into a limit
+window named like Claude's with the provider and group in front:
+`antigravity_gemini_five_hour`, `antigravity_gemini_seven_day`,
+`antigravity_other_five_hour`, `antigravity_other_seven_day`, with
+`utilization = 1 − remaining_fraction`. The prefix keeps them apart from Claude's own
+`five_hour` / `seven_day`; a bucket agy adds later keeps its id
+(`antigravity_<id>`).
 
-`readLog` replays a stage log through a fresh `AntigravityStream`.
+`AGY_FAILURE_PATTERNS` matches the result's error and stderr (where `agy` writes an
+`AGY_ERROR: {…}` line): `usage limit reached`, `RESOURCE_EXHAUSTED`, 429 … → `RateLimit`,
+reset at the earliest used-up quota window; `conversation "<id>" not found` →
+`Transient(session_not_found)`; unknown flags or model → `Fatal`.
 
 ### registry.ts
 
@@ -1349,7 +1384,10 @@ end-to-end tests replace the agent CLI:
 The fake stands in for `claude` only. The Antigravity adapter is covered by
 `packages/adapters/tests/antigravity-adapter.test.ts`, which replays the events of a
 recorded real `agy` run and checks the command line, the permission rules, the quota
-windows and the failure classes.
+windows and the failure classes. The shared `CliAdapter.run()` (log file, timeout, missing
+binary, exit code, failure classes, `readLog`) is covered by
+`packages/adapters/tests/cli-adapter.test.ts` with a small test stream and a shell script
+standing in for the CLI.
 
 `apps/cli/tests/pipeline.test.ts` runs the real graph, runner, SQLite, git and worktrees with it:
 
