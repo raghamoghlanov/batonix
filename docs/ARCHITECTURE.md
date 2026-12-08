@@ -124,7 +124,9 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | File | Responsible for |
 |---|---|
 | `apps/cli/src/cli.ts` | Entry point of the `batonix` command. Defines the commands (commander) and calls `runner.ts`. |
-| `apps/cli/src/configure.ts` | `batonix configure`: asks for the workspace, the agent (provider, model, effort) of the default and of each role, and the gates, then saves them with `saveUserConfig`. Questions go through a `Prompter` (`@inquirer/prompts` in the terminal, a script in tests). |
+| `apps/cli/src/configure.ts` | `batonix configure`: asks for the workspace, the agent (provider, model, effort) of the default and of each role, and the gates, then saves them with `saveUserConfig`. |
+| `apps/cli/src/prompts.ts` | The `Prompter` the interactive commands ask through (`@inquirer/prompts` in the terminal, a script in tests); Ctrl+C, Ctrl+D or Esc at any question becomes `PromptCancelled`. |
+| `apps/cli/src/remove.ts` | `batonix remove <project>`: shows the folders that go, asks for the project's name typed back (or `--yes`), then `removeProject`. |
 | `apps/cli/src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
 | `apps/cli/src/version.ts` | `BATONIX_VERSION`, imported from `package.json` (inlined into the bundle at build time). |
 | `packages/core/src/config.ts` | Reads `pipelines/default.yaml` from `@batonix/assets` with the user's file laid over it (or `$BATONIX_PIPELINE` alone): workspace folder, limits (incl. `max_tasks`), gates, the agent and effort of every role (`defaults.agent` / `defaults.effort`, `roles.<id>.agent` / `.effort`) and its limits, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml (`Fatal` with every problem); `parseAgentRef` reads `"<provider>/<model>"`; `roleAgent` and `roleEffort` pick a role's agent and effort; `settingsFiles` names the files the settings come from; `resetPipelineConfigCache` makes the next load read the files again. |
@@ -159,7 +161,7 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/adapters/src/antigravity/antigravity-account.ts` | What `agy` tells about the account for free: its models (`agy models`) and quota (`agy usage --json`). |
 | `packages/adapters/src/process.ts` | Process plumbing under `CliAdapter`: spawn, JSON lines, timeout, exit. |
 | `packages/adapters/src/registry.ts` | Map of "provider id → adapter". |
-| `packages/workspace/src/project.ts` | Creating and finding product repos. |
+| `packages/workspace/src/project.ts` | Creating, finding and deleting product repos (`projectFolders`, `removeProject`: the repo and its `<name>.worktrees/`). |
 | `packages/workspace/src/git.ts` | git wrappers: commit, reset, HEAD, branches, changed files. |
 | `packages/workspace/src/worktree.ts` | A git worktree and branch per task; merging the branch back. |
 | `packages/workspace/src/product-commands.ts` | Reads the product's `batonix.yaml` (install / check / test commands) and runs them. |
@@ -196,6 +198,10 @@ graph TD
   cli --> registry[adapters/registry.ts]
   cli --> agentcheck[orchestrator/roles/agent-check.ts]
   cli --> configure[cli/configure.ts]
+  cli --> remove[cli/remove.ts]
+  remove --> project
+  configure --> prompts[cli/prompts.ts]
+  remove --> prompts
   configure --> registry
   configure --> userconfig[core/user-config.ts]
   configure --> agentcheck
@@ -907,7 +913,7 @@ Terminal questions go through `withTerminal` (opens and always closes readline) 
 the file is a table of commands (`commander`); each command points to a named handler
 function defined further down
 (`runIdea`, `resumeProject`, `decideGate`, `abortPipeline`, `showStatus`, `showLogs`,
-`showCost`, `listAllProjects`, `configureSettings`, `checkSetup`).
+`showCost`, `listAllProjects`, `removeProjectFolders`, `configureSettings`, `checkSetup`).
 
 | Command | What it calls |
 |---|---|
@@ -920,7 +926,8 @@ function defined further down
 | `batonix logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.batonix/runs/<stage>.jsonl` (the agent CLI's raw output), has the adapter whose format it is replay it (`readLog`) and prints the sessions, tool calls, text and results. |
 | `batonix cost [project]` | Reads `.batonix/usage.jsonl` and prints `costReport()`: tables by stage, by task and by model (runs, turns, input, cache read / write, output, API $), the total and the last limit windows seen. |
 | `batonix list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
-| `batonix configure` | Needs a terminal. `configure()` (`configure.ts`) asks, each question starting from the current settings: the workspace folder; the default agent as provider → model (the adapter's `modelOptions()`, or a typed id) → effort (only the efforts that model offers, plus "the CLI's default" unless the model id carries the effort); for each role, the default agent or its own; which gates wait for approval. A provider whose models cannot be read (agy signed out) is reported with its hint and the provider is asked again. The answers start as the current settings and live in a `Session`; the parts (`PARTS`: workspace, default agent, role agents, gates) are asked in order. Then a summary and a menu: "Save" (`saveUserConfig` writes `~/.batonix/config.yaml`, then the roles are checked as in `doctor`), "Change a part" (asks that part again, from the new answers, and shows the summary again) or "Quit without saving". Nothing is written before "Save": Ctrl+C, Ctrl+D (closed input) or Esc at any question end the prompt (`ExitPromptError`, or `AbortPromptError` through the signal `inquirerPrompter` aborts on Esc), which becomes `ConfigureCancelled`; `configure()` prints "Cancelled: nothing saved." and the command exits with 130. |
+| `batonix remove <project> [-y]` | The project is required: never the "only project" fallback of `[project]`. `removeCommand()` (`remove.ts`) lists the folders `projectFolders()` finds (the repo with its git history and `.batonix/`, and `<name>.worktrees/`), then asks for the project's name typed back; a different answer deletes nothing (exit 1), Ctrl+C / Ctrl+D / Esc cancel (exit 130). Then `removeProject()` deletes them, refusing a folder without `.batonix/`. `--yes` skips the question; without it and without a terminal the command fails. |
+| `batonix configure` | Needs a terminal. `configure()` (`configure.ts`) asks, each question starting from the current settings: the workspace folder; the default agent as provider → model (the adapter's `modelOptions()`, or a typed id) → effort (only the efforts that model offers, plus "the CLI's default" unless the model id carries the effort); for each role, the default agent or its own; which gates wait for approval. A provider whose models cannot be read (agy signed out) is reported with its hint and the provider is asked again. The answers start as the current settings and live in a `Session`; the parts (`PARTS`: workspace, default agent, role agents, gates) are asked in order. Then a summary and a menu: "Save" (`saveUserConfig` writes `~/.batonix/config.yaml`, then the roles are checked as in `doctor`), "Change a part" (asks that part again, from the new answers, and shows the summary again) or "Quit without saving". Nothing is written before "Save": Ctrl+C, Ctrl+D (closed input) or Esc at any question end the prompt (`ExitPromptError`, or `AbortPromptError` through the signal `inquirerPrompter` aborts on Esc), which `prompts.ts` turns into `PromptCancelled`; `configure()` prints "Cancelled: nothing saved." and the command exits with 130. |
 | `batonix doctor` | Calls `doctor()` on every adapter: CLI installed, signed in (`agy`), no API key set. Only the providers some role uses can fail the check; the others are shown as "no role uses it". Then lists every role with its agent and `checkRoleAgents()`'s verdict, which gates wait for approval, the workspace, and the settings files in the order they are laid over each other (`settingsFiles()`: default.yaml and `~/.batonix/config.yaml`, or `$BATONIX_PIPELINE` alone). |
 
 `resume` handles four cases:
@@ -1358,7 +1365,7 @@ Cleaning up:
 
 | Goal | What to delete |
 |---|---|
-| Remove a project completely | the product repo folder (`~/batonix-workspace/<name>`) and `<name>.worktrees/` next to it |
+| Remove a project completely | `batonix remove <name>`: deletes the product repo folder (`~/batonix-workspace/<name>`) and `<name>.worktrees/` next to it |
 | Run a project's pipeline again from the start, keeping the git history | `.batonix/checkpoints.db` and `.batonix/journal.json`; the next `batonix resume` starts from the first stage |
 | Free space from old agent logs | `.batonix/runs/*.jsonl` |
 

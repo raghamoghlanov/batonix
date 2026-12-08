@@ -160,6 +160,7 @@ npm install -g ./apps/cli --allow-scripts=better-sqlite3
 | `batonix list` | All projects in the workspace and where each one stands |
 | `batonix logs <stage> [project]` | What the agent did in a stage (`architect`, `T-003/developer`, …) |
 | `batonix cost [project]` | Tokens, API-equivalent cost and limit usage by stage, task and model |
+| `batonix remove <project> [-y]` | Delete a project for good (repo, history, state, worktrees) after you type its name back |
 | `batonix configure` | Choose the agent, model and effort of each role, the gates and the workspace |
 | `batonix doctor` | Check that the agent CLIs are installed and no API keys are set; show each role's agent, the gates and the settings files |
 

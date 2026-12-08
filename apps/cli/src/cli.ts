@@ -25,6 +25,7 @@ import { readUsage, usageFile } from "@batonix/workspace/usage";
 import { Command } from "@langchain/langgraph";
 import { Command as Cli } from "commander";
 import { configure } from "./configure.ts";
+import { removeCommand } from "./remove.ts";
 import { drive, handleInterrupt, inspect } from "./runner.ts";
 import { BATONIX_VERSION } from "./version.ts";
 
@@ -100,6 +101,13 @@ cli
   .command("list")
   .description("list all projects in the workspace and where each one stands")
   .action(listAllProjects);
+
+cli
+  .command("remove")
+  .description("delete a project for good: its repo, history, state and worktrees")
+  .argument("<project>", "project path or name")
+  .option("-y, --yes", "do not ask for confirmation")
+  .action(removeProjectFolders);
 
 cli
   .command("configure")
@@ -360,6 +368,23 @@ function describeLogEvent(event: AgentEvent): string[] {
   if (event.type === "error") return [dim(`── result: error (${event.error.message})`)];
 
   return [];
+}
+
+// --- remove -------------------------------------------------------------------
+
+/** Never the "only project" fallback of `[project]`: removing needs the name. */
+async function removeProjectFolders(arg: string, opts: { yes?: boolean }) {
+  if (!opts.yes && !process.stdin.isTTY) {
+    throw new BatonixError(
+      "Fatal",
+      "remove asks for confirmation: run it in a terminal or pass --yes",
+    );
+  }
+
+  const outcome = await removeCommand(arg, opts);
+
+  if (outcome === "cancelled") process.exitCode = 130;
+  if (outcome === "kept") process.exitCode = 1;
 }
 
 // --- configure ----------------------------------------------------------------

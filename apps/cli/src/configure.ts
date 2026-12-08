@@ -1,4 +1,3 @@
-import { emitKeypressEvents } from "node:readline";
 import { listAdapters } from "@batonix/adapters/registry";
 import type { ModelOption, ProviderId } from "@batonix/core/agent";
 import {
@@ -18,7 +17,7 @@ import {
   userConfigFile,
 } from "@batonix/core/user-config";
 import { describeAgent } from "@batonix/orchestrator/agent-check";
-import { checkbox, confirm, input, select } from "@inquirer/prompts";
+import { type Choice, inquirerPrompter, PromptCancelled, type Prompter } from "./prompts.ts";
 
 /**
  * `batonix configure`: asks for the workspace, the agent (provider, model,
@@ -29,27 +28,6 @@ import { checkbox, confirm, input, select } from "@inquirer/prompts";
  * Nothing is written before the human picks "Save" at the end: Ctrl+C, Ctrl+D
  * or Esc at any question, or "Quit without saving", leave the file as it was.
  */
-
-export interface Choice<T> {
-  name: string;
-  value: T;
-}
-
-/** The questions the walk-through asks; tests answer them from a script. */
-export interface Prompter {
-  select<T>(message: string, choices: Choice<T>[], defaultValue?: T): Promise<T>;
-  input(message: string, defaultValue?: string): Promise<string>;
-  checkbox<T>(message: string, choices: Array<Choice<T> & { checked: boolean }>): Promise<T[]>;
-  confirm(message: string, defaultValue: boolean): Promise<boolean>;
-}
-
-/** The human left the walk-through (Ctrl+C, Ctrl+D, Esc); nothing is saved. */
-export class ConfigureCancelled extends Error {
-  constructor() {
-    super("configure cancelled");
-    this.name = "ConfigureCancelled";
-  }
-}
 
 /** How the walk-through ended. */
 export type ConfigureOutcome = "saved" | "discarded" | "cancelled";
@@ -94,7 +72,7 @@ export async function configure(
   try {
     return await walkThrough(prompter);
   } catch (error) {
-    if (!(error instanceof ConfigureCancelled)) throw error;
+    if (!(error instanceof PromptCancelled)) throw error;
 
     console.log(dim("\nCancelled: nothing saved."));
 
@@ -414,45 +392,4 @@ function describeAnswer(answer: AgentAnswer): string {
   const [provider = "", ...model] = answer.agent.split("/");
 
   return describeAgent({ provider, model: model.join("/"), effort: answer.effort });
-}
-
-// --- Terminal -----------------------------------------------------------------
-
-/** The real terminal prompts; leaving one any way the terminal allows is a `ConfigureCancelled`. */
-export function inquirerPrompter(): Prompter {
-  return {
-    select: (message, choices, defaultValue) =>
-      ask((context) => select({ message, choices, default: defaultValue, pageSize: 15 }, context)),
-    input: (message, defaultValue) =>
-      ask((context) => input({ message, default: defaultValue }, context)),
-    checkbox: (message, choices) => ask((context) => checkbox({ message, choices }, context)),
-    confirm: (message, defaultValue) =>
-      ask((context) => confirm({ message, default: defaultValue }, context)),
-  };
-}
-
-/**
- * Runs one inquirer prompt. Ctrl+C and Ctrl+D (a closed input) end it with
- * `ExitPromptError`; Esc aborts it through its signal (`AbortPromptError`).
- */
-async function ask<T>(prompt: (context: { signal: AbortSignal }) => Promise<T>): Promise<T> {
-  const escPressed = new AbortController();
-  const onKey = (_text: string, key?: { name?: string }) => {
-    if (key?.name === "escape") escPressed.abort();
-  };
-
-  emitKeypressEvents(process.stdin);
-  process.stdin.on("keypress", onKey);
-
-  try {
-    return await prompt({ signal: escPressed.signal });
-  } catch (error) {
-    throw isPromptExit(error) ? new ConfigureCancelled() : error;
-  } finally {
-    process.stdin.off("keypress", onKey);
-  }
-}
-
-function isPromptExit(error: unknown): boolean {
-  return error instanceof Error && ["ExitPromptError", "AbortPromptError"].includes(error.name);
 }

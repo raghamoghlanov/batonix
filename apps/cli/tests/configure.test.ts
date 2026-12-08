@@ -5,7 +5,7 @@ import type { ModelOption, ProviderId } from "@batonix/core/agent";
 import { resetPipelineConfigCache } from "@batonix/core/config";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseYamlString } from "yaml";
-import type { Choice, Prompter } from "../src/configure.ts";
+import { type Choice, PromptCancelled, type Prompter } from "../src/prompts.ts";
 
 /** Claude: aliases with an effort flag; agy: the effort is part of the model id. */
 const options: Record<string, ModelOption[]> = {
@@ -35,7 +35,7 @@ vi.mock("@batonix/adapters/registry", () => ({
     })),
 }));
 
-const { configure, ConfigureCancelled } = await import("../src/configure.ts");
+const { configure } = await import("../src/configure.ts");
 
 /** Leaves the prompt as Ctrl+C, Ctrl+D or Esc do. */
 const CANCEL = Symbol("cancel");
@@ -55,7 +55,7 @@ function scriptedPrompter(answers: Answer[]): Prompter & { asked: string[] } {
 
     const answer = answers.shift() as Answer;
 
-    if (answer === CANCEL) throw new ConfigureCancelled();
+    if (answer === CANCEL) throw new PromptCancelled();
 
     return answer;
   };

@@ -4,10 +4,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { TEMPLATES_DIR } from "@batonix/assets";
 import { workspaceDir } from "@batonix/core/config";
 import { BatonixError } from "@batonix/core/errors";
@@ -79,6 +80,29 @@ export function listProjects(): Project[] {
 
 function isProjectDir(dir: string): boolean {
   return existsSync(join(dir, ".batonix"));
+}
+
+/**
+ * What deleting a project removes: the product repo (with its .batonix/ state
+ * and git history) and the folder of its task worktrees next to it, if any.
+ */
+export function projectFolders(project: Project): string[] {
+  const worktrees = join(dirname(project.dir), `${basename(project.dir)}.worktrees`);
+
+  return [project.dir, worktrees].filter((dir) => existsSync(dir));
+}
+
+/** Deletes a project for good; there is no undo. */
+export function removeProject(project: Project): string[] {
+  if (!isProjectDir(project.dir)) {
+    throw new BatonixError("Fatal", `${project.dir} is not a Batonix project (no .batonix/)`);
+  }
+
+  const folders = projectFolders(project);
+
+  for (const dir of folders) rmSync(dir, { recursive: true, force: true });
+
+  return folders;
 }
 
 export function slugify(name: string): string {
