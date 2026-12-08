@@ -825,7 +825,7 @@ Terminal output only. What an agent run looks like:
     ⚠ subscription limit: allowed_warning, 82% used, resets at 08:00
     ↳ Wrote the architecture: Node CLI, SQLite, 6 components.
 ✔ architect          claude/opus  5m00s  docs/04-architecture.md
-    Σ $2.09 · 9 turns · 31.3k out · 5h 57% · 7d 28%
+    Σ $2.09 · 9 turns · 31.3k out · Claude 5h 57% · Claude 7d 28%
     ⋯ working 2m10s, last activity 40s ago        ← live line while the agent runs
 ```
 
@@ -835,7 +835,7 @@ Terminal output only. What an agent run looks like:
 | `agentStarted` / `agentStopped` | start and stop the live line around one agent run (`runAgentOnce` in the stage runner) |
 | `agentEvent` | `›` the first line of a message from the agent; `▸` a tool call, with paths inside the agent's folder shown relative to it; `⚠` a limit warning, only when its status changes; `↳` up to 3 lines of the agent's final reply |
 | `stageDone` | `✔ business-analyst   claude/opus  1m23s  docs/01-prd.md` |
-| `usage` | `Σ $1.32 · 7 turns · 8.4k out · 5h 57% · 7d 28%`: all runs of the stage (after `✔`) or of the project (after "Pipeline finished"); nothing if no usage was recorded |
+| `usage` | `Σ $1.32 · 7 turns · 8.4k out · Claude 5h 57% · Claude 7d 28%`: all runs of the stage (after `✔`) or of the project (after "Pipeline finished"); nothing if no usage was recorded |
 | `commandStart` / `commandDone` | `⚙ test: npm test …` then `✔ test passed in 0m12s`: the orchestrator running a product command in a task stage |
 | `retry` | `  ↻ business-analyst: validation failed: …` |
 | `error` | `✘ …` |
@@ -912,7 +912,7 @@ function defined further down
 | Command | What it calls |
 |---|---|
 | `batonix run <idea.md> [-n name] [-w folder]` | `initProject()` creates the product repo → `drive(project, { projectDir })`, a new graph run. |
-| `batonix status [project]` | `inspect()` + the journal. Prints the stages (task stages as `T-003/developer`), gate decisions, how many tasks are merged and the current one, the project's usage line (`used $… · 5h …%`), and where the graph is waiting. |
+| `batonix status [project]` | `inspect()` + the journal. Prints the stages (task stages as `T-003/developer`), gate decisions, how many tasks are merged and the current one, the project's usage line (`used $… · Claude 5h …%`), and where the graph is waiting. |
 | `batonix approve [project]` | Checks the graph is stopped at a gate → `drive(project, Command({ resume: { decision: "approve" } }))`. |
 | `batonix reject [project] -m "…"` | The same with `decision: "reject"` and the comment. |
 | `batonix resume [project]` | Looks at `inspect()` and picks a case (see below). |
@@ -992,7 +992,7 @@ into the id.
 session id, `resume`, extra readable folders) and yields a stream of **normalized events**:
 `session`, `tool`, `text`, `rate_limit`, `done`, `error`. The role node knows only these
 events and does not know which CLI is underneath. `rate_limit` carries the limit `windows`
-(`five_hour`, `seven_day`: share used and reset time), and `overage` when extra usage pays
+(`claude_five_hour`, `claude_seven_day`: share used and reset time), and `overage` when extra usage pays
 for the requests, so a `rejected` status throttles nothing; `done` and `error` carry the run's
 `usage` (`AgentUsage`: tokens and API-equivalent `$` per model, turns, time, the last limit
 windows), **for this run only**, not for the whole session it continued. `readableDirs` are
@@ -1082,7 +1082,7 @@ claude -p "<task>"
 parsing anything from the output: the id is already in the journal.
 
 `ClaudeStream` reads the lines with `parseClaudeEvent()` (`system/init` → `session`,
-`tool_use` → `tool`, `text` → `text`, `rate_limit_event` → `rate_limit` with its `windows`)
+`tool_use` → `tool`, `text` → `text`, `rate_limit_event` → `rate_limit` with its `windows`, each renamed with the provider in front: `five_hour` → `claude_five_hour`)
 and keeps the final `result` line and the last rate-limit event. Its `result()` is `ok`
 for `subtype: "success"` without `is_error`; the usage is the per-model tokens and `$`
 from the result's `model_usage_since_last_result` (this run only; the result's
@@ -1141,7 +1141,7 @@ window named like Claude's with the provider and group in front:
 `antigravity_gemini_five_hour`, `antigravity_gemini_seven_day`,
 `antigravity_other_five_hour`, `antigravity_other_seven_day`, with
 `utilization = 1 − remaining_fraction`. The prefix keeps them apart from Claude's own
-`five_hour` / `seven_day`; a bucket agy adds later keeps its id
+`claude_five_hour` / `claude_seven_day`; a bucket agy adds later keeps its id
 (`antigravity_<id>`).
 
 `AGY_FAILURE_PATTERNS` matches the result's error and stderr (where `agy` writes an
@@ -1429,7 +1429,7 @@ end-to-end tests replace the agent CLI:
   `business-analyst-over-budget` (the BA reports the 5-hour window 95% used),
   `tech-lead-too-many-tasks` (the Tech Lead writes a third task; its retry removes it).
 - Every successful run reports the same usage (0.25 API-$, 3 turns, 100 output tokens) and
-  limit windows (5h 10%, 7d 20%), so tests can count.
+  limit windows (Claude 5h 10%, Claude 7d 20%), so tests can count.
 
 The fake stands in for `claude` only. The Antigravity adapter is covered by
 `packages/adapters/tests/antigravity-adapter.test.ts`, which replays the events of a
@@ -1518,7 +1518,7 @@ windows: the share of the 5-hour and the 7-day window used.
  "mode":"quality","ok":true,"turns":2,"durationMs":7850,
  "models":{"claude-sonnet-5-5":{"inputTokens":4,"outputTokens":716,"cacheReadTokens":236992,
  "cacheWriteTokens":349026,"costUsd":1.43}},
- "limits":{"five_hour":{"utilization":0.57,"resetsAt":1796513400},"seven_day":{…}}}
+ "limits":{"claude_five_hour":{"utilization":0.57,"resetsAt":1796513400},"claude_seven_day":{…}}}
 ```
 
 Failed runs that still reported usage (a rate limit, a crash after the result) are recorded
@@ -1532,8 +1532,8 @@ of `batonix cost`.
 
 ```yaml
 budget:
-  five_hour: 0.9                      # Claude
-  seven_day: 0.8
+  claude_five_hour: 0.9               # Claude
+  claude_seven_day: 0.8
   antigravity_gemini_five_hour: 0.9   # Antigravity CLI, Gemini models
   antigravity_gemini_seven_day: 0.8
   antigravity_other_five_hour: 0.9    # Antigravity CLI, Claude and GPT models

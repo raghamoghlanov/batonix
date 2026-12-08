@@ -43,7 +43,7 @@ export interface TokenUsage {
   costUsd: number;
 }
 
-/** One subscription limit window ("five_hour", "seven_day"): the share used, 0..1. */
+/** One subscription limit window ("claude_five_hour", "antigravity_gemini_seven_day"): the share used, 0..1. */
 export interface LimitWindow {
   utilization: number;
   /** Unix seconds. */

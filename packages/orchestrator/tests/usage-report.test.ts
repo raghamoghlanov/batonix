@@ -29,13 +29,15 @@ const records = [
   record("T-001/developer", "sonnet", 1.5, 8_400),
   {
     ...record("T-001/developer", "sonnet", 0.5, 600),
-    limits: { five_hour: { utilization: 0.57 } },
+    limits: { claude_five_hour: { utilization: 0.57 } },
   },
 ];
 
 describe("usage report", () => {
   it("sums every run of a stage and adds the last limit windows", () => {
-    expect(stageSummary(records, "T-001/developer")).toBe("$2.00 · 4 turns · 9.0k out · 5h 57%");
+    expect(stageSummary(records, "T-001/developer")).toBe(
+      "$2.00 · 4 turns · 9.0k out · Claude 5h 57%",
+    );
   });
 
   it("says nothing for a stage without recorded runs", () => {

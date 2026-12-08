@@ -31,7 +31,7 @@ brief: |
   "Not applicable" for a section that does not fit this product. Do not ask for more scope.
 
 budget:
-  five_hour: 0.9
-  seven_day: 0.8
+  claude_five_hour: 0.9
+  claude_seven_day: 0.8
   antigravity_gemini_five_hour: 0.9
   antigravity_gemini_seven_day: 0.8

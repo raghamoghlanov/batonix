@@ -89,7 +89,7 @@ async function readUsage(bin: string): Promise<LimitWindows | undefined> {
  * models inside agy). Each bucket becomes a window named like Claude's, with
  * the provider and group in front: "antigravity_gemini_five_hour",
  * "antigravity_other_seven_day". The prefix keeps them apart from Claude's
- * own "five_hour", and `budget` in the pipeline yaml uses these names.
+ * "claude_five_hour", and `budget` in the pipeline yaml uses these names.
  */
 export function parseQuota(output: unknown): LimitWindows | undefined {
   const data = asRecord(asRecord(asRecord(output).command).data);

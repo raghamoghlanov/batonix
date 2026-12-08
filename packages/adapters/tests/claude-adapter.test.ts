@@ -53,7 +53,7 @@ describe("parseClaudeEvent", () => {
         status: "allowed",
         resetsAt: 1796476200,
         utilization: 0.66,
-        windows: { five_hour: { utilization: 0.66, resetsAt: 1796476200 } },
+        windows: { claude_five_hour: { utilization: 0.66, resetsAt: 1796476200 } },
       },
     ]);
   });
@@ -96,7 +96,7 @@ describe("ClaudeStream", () => {
     ].flatMap((record) => stream.read(record));
 
     expect(events.map((event) => event.type)).toEqual(["rate_limit"]);
-    expect(stream.rateLimit?.windows).toEqual({ five_hour: { utilization: 0.57 } });
+    expect(stream.rateLimit?.windows).toEqual({ claude_five_hour: { utilization: 0.57 } });
     expect(stream.result()).toMatchObject({ ok: true, text: "ok" });
   });
 
@@ -113,7 +113,7 @@ describe("ClaudeStream", () => {
       model_usage_since_last_result: modelUsage(1.43, 716),
     });
 
-    expect(stream.result({ five_hour: { utilization: 0.57 } })?.usage).toEqual({
+    expect(stream.result({ claude_five_hour: { utilization: 0.57 } })?.usage).toEqual({
       models: {
         "claude-sonnet": {
           inputTokens: 4,
@@ -125,7 +125,7 @@ describe("ClaudeStream", () => {
       },
       turns: 2,
       durationMs: 7850,
-      limits: { five_hour: { utilization: 0.57 } },
+      limits: { claude_five_hour: { utilization: 0.57 } },
     });
   });
 

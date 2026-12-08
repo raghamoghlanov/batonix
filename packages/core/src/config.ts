@@ -68,10 +68,25 @@ const PipelineConfig = z.object({
   /** Limit window → the share used (0..1) after which no new stage starts until it resets. */
   budget: z
     .record(z.string(), z.number().min(0).max(1))
-    .default({ five_hour: 0.9, seven_day: 0.8 }),
+    .superRefine(rejectRenamedWindows)
+    .default({ claude_five_hour: 0.9, claude_seven_day: 0.8 }),
 });
 
 export type PipelineConfig = z.infer<typeof PipelineConfig>;
+
+/** Old budget keys: they still parse as window names, but no window has them any more. */
+const RENAMED_WINDOWS: Record<string, string> = {
+  five_hour: "claude_five_hour",
+  seven_day: "claude_seven_day",
+};
+
+function rejectRenamedWindows(budget: Record<string, number>, ctx: z.RefinementCtx): void {
+  for (const window of Object.keys(budget)) {
+    const renamed = RENAMED_WINDOWS[window];
+
+    if (renamed) ctx.addIssue({ code: "custom", path: [window], message: `renamed to ${renamed}` });
+  }
+}
 export type RoleOverride = z.infer<typeof RoleOverride>;
 
 let cached: PipelineConfig | undefined;

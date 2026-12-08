@@ -36,11 +36,12 @@ gates:
 
 # Subscription budget: no new stage starts while a limit window is used past
 # this share (0..1); the pipeline pauses until the window resets. 1 = off.
-# five_hour and seven_day are Claude's windows. The Antigravity CLI has a pair
-# per model group: gemini (Gemini models) and other (Claude and GPT inside agy).
+# Each window is named by its provider. claude_*: Claude's own windows. The
+# Antigravity CLI has a pair per model group: antigravity_gemini_* (Gemini
+# models) and antigravity_other_* (Claude and GPT inside agy).
 budget:
-  five_hour: 0.9
-  seven_day: 0.8 # leaves a fifth of the week for your own work
+  claude_five_hour: 0.9
+  claude_seven_day: 0.8 # leaves a fifth of the week for your own work
   antigravity_gemini_five_hour: 0.9
   antigravity_gemini_seven_day: 0.8
   antigravity_other_five_hour: 0.9

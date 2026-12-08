@@ -149,7 +149,7 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
       "T-002/reviewer",
     ]);
     expect(records[0]).toMatchObject({ provider: "claude", mode: "fresh", ok: true, turns: 3 });
-    expect(records[0]?.limits?.five_hour?.utilization).toBe(0.1);
+    expect(records[0]?.limits?.claude_five_hour?.utilization).toBe(0.1);
     expect(totalUsage(records)).toMatchObject({ runs: 10, costUsd: 2.5, outputTokens: 1000 });
   });
 
@@ -191,7 +191,7 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
 
     expect(interrupt).toMatchObject({ kind: "rate_limit", stage: "designer" });
     expect(String((interrupt as { message: string }).message)).toContain(
-      "budget: the 5h limit is 95%",
+      "budget: the Claude 5h limit is 95%",
     );
     expect(callsOf("Designer")).toHaveLength(0);
   });

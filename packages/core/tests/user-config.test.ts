@@ -97,13 +97,13 @@ describe("saveUserConfig", () => {
   it("keeps the comments and keys it does not answer", () => {
     const file = join(dir, "comments.yaml");
 
-    writeFileSync(file, "# my settings\nbudget:\n  five_hour: 0.5 # tighter\n");
+    writeFileSync(file, "# my settings\nbudget:\n  claude_five_hour: 0.5 # tighter\n");
     saveUserConfig({ ...bundledAnswers(), workspace: "~/elsewhere" }, file);
 
     const text = readFileSync(file, "utf8");
 
     expect(text).toContain("# my settings");
-    expect(text).toContain("five_hour: 0.5 # tighter");
+    expect(text).toContain("claude_five_hour: 0.5 # tighter");
     expect(text).toContain("workspace: ~/elsewhere");
   });
 });

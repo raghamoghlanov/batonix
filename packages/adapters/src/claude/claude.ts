@@ -257,13 +257,17 @@ function rateLimitEvent(record: Record<string, unknown>): AgentEvent {
     type: "rate_limit",
     status: String(info.status ?? "unknown"),
     resetsAt: typeof info.resetsAt === "number" ? info.resetsAt : undefined,
-    utilization: windows?.[String(info.rateLimitType)]?.utilization,
+    utilization: windows?.[claudeWindowName(String(info.rateLimitType))]?.utilization,
     windows,
     ...(info.isUsingOverage === true && { overage: true }),
   };
 }
 
-/** `unifiedWindows`: { five_hour: { utilization, resetsAt }, seven_day: { … } }. */
+/**
+ * `unifiedWindows`: { five_hour: { utilization, resetsAt }, seven_day: { … } }.
+ * Each becomes "claude_five_hour", "claude_seven_day": `budget` in the pipeline
+ * yaml names windows by provider, as agy's "antigravity_gemini_five_hour".
+ */
 function limitWindows(raw: unknown): LimitWindows | undefined {
   if (!raw || typeof raw !== "object") return undefined;
 
@@ -272,7 +276,7 @@ function limitWindows(raw: unknown): LimitWindows | undefined {
       typeof window?.utilization === "number"
         ? [
             [
-              name,
+              claudeWindowName(name),
               { utilization: window.utilization, resetsAt: numberOrUndefined(window.resetsAt) },
             ],
           ]
@@ -280,6 +284,10 @@ function limitWindows(raw: unknown): LimitWindows | undefined {
   );
 
   return windows.length > 0 ? Object.fromEntries(windows) : undefined;
+}
+
+function claudeWindowName(name: string): string {
+  return `claude_${name}`;
 }
 
 function numberOrUndefined(value: unknown): number | undefined {

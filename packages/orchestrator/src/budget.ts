@@ -32,8 +32,8 @@ export function budgetBreach(
 }
 
 const WINDOW_LABELS: Record<string, string> = {
-  five_hour: "5h",
-  seven_day: "7d",
+  claude_five_hour: "Claude 5h",
+  claude_seven_day: "Claude 7d",
   antigravity_gemini_five_hour: "agy Gemini 5h",
   antigravity_gemini_seven_day: "agy Gemini 7d",
   antigravity_other_five_hour: "agy Claude/GPT 5h",

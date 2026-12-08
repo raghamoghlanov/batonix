@@ -35,6 +35,12 @@ describe("parsePipelineConfig", () => {
     expect(roleAgent(config, "developer")).toEqual({ provider: "claude", model: "sonnet" });
   });
 
+  it("names the new key of a renamed budget window", () => {
+    const yaml = "defaults: { agent: claude/sonnet }\nbudget: { five_hour: 0.5 }";
+
+    expect(() => parsePipelineConfig(yaml)).toThrow(/renamed to claude_five_hour/);
+  });
+
   it("requires a default agent", () => {
     expect(() => parsePipelineConfig("gates: { prd: false }")).toThrow(/defaults/);
   });
