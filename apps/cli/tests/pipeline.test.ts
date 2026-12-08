@@ -32,7 +32,7 @@ process.env.BATONIX_PIPELINE = pipeline;
 process.env.BATONIX_CLAUDE_BIN = FAKE_CLAUDE_BIN;
 
 const { drive, inspect } = await import("../src/runner.ts");
-const { initProject } = await import("@batonix/workspace/project");
+const { initProject, readIdea } = await import("@batonix/workspace/project");
 const { readUsage, totalUsage } = await import("@batonix/workspace/usage");
 
 interface FakeCall {
@@ -54,12 +54,12 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
-function newProject(name: string) {
+function newProject(name: string, opts: { discuss?: boolean } = {}) {
   const idea = join(root, `${name}.md`);
 
   writeFileSync(idea, "# Idea: Greeter\n\nA tool that says hello.\n");
 
-  return initProject(idea, { name, workspace });
+  return initProject(readIdea(idea), { name, workspace, ...opts });
 }
 
 function fakeCalls(): FakeCall[] {
@@ -110,6 +110,43 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
 
     expect(existsSync(join(project.dir, "docs/reports/review-T-002.md"))).toBe(true);
     expect(existsSync(`${project.dir}.worktrees/T-002`)).toBe(false);
+  });
+
+  it("discusses the idea with the Product Strategist before the PRD", async () => {
+    const project = newProject("discuss", { discuss: true });
+
+    await drive(project, { projectDir: project.dir });
+
+    const first = await stateOf(project);
+
+    expect(first.interrupt).toMatchObject({
+      kind: "discussion",
+      stage: "product-strategist",
+      artifacts: ["docs/00-idea.md"],
+      message: expect.stringContaining("Who is it for?"),
+    });
+    expect(fakeCalls().map((call) => call.role)).toEqual(["Product Strategist"]);
+    expect(existsSync(join(project.dir, "docs/00-idea.md"))).toBe(true);
+
+    await drive(project, new Command({ resume: { action: "reply", message: "For teams" } }));
+
+    const answered = callsOf("Product Strategist")[1];
+
+    expect(answered?.resume).toBe(true);
+    expect(answered?.sessionId).toBe(callsOf("Product Strategist")[0]?.sessionId);
+    expect(answered?.prompt).toContain("> For teams");
+    expect((await stateOf(project)).interrupt).toMatchObject({ kind: "discussion" });
+
+    await drive(project, new Command({ resume: { action: "accept" } }));
+
+    const { values, next } = await stateOf(project);
+
+    expect(next).toEqual([]);
+    expect(values.tasks).toEqual({ "T-001": "done", "T-002": "done" });
+    expect(values.gates).toMatchObject({ idea: { decision: "approved" } });
+    expect(callsOf("Product Strategist")).toHaveLength(2);
+    expect(callsOf("Business Analyst")).toHaveLength(1);
+    expect(readFileSync(join(project.dir, "docs/00-idea-raw.md"), "utf8")).toContain("Greeter");
   });
 
   it("runs each role on its model and effort from the pipeline", async () => {

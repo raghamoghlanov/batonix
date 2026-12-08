@@ -3,7 +3,8 @@
 This document describes how the code works **today**:
 
 ```
-idea → Business Analyst (PRD) → GATE prd
+idea → [with --discuss: Product Strategist ⇄ you, turn by turn, until you accept docs/00-idea.md]
+     → Business Analyst (PRD) → GATE prd
      → Designer (UX spec) → Data Analyst (data model) → Architect (architecture) → GATE arch
      → Tech Lead (task files with dependencies) → GATE tasks (off by default)
      → task loop, one task at a time, each on its own branch in its own git worktree:
@@ -12,7 +13,9 @@ idea → Business Analyst (PRD) → GATE prd
      → end
 ```
 
-At each gate a human approves the result or sends it back for rework. Security and the
+At each gate a human approves the result or sends it back for rework. With
+`batonix run --discuss` the run starts with a conversation instead: the Product Strategist
+keeps a draft of the idea and asks questions until the human accepts it. Security and the
 final merge gate will be added in the same places described below.
 
 Contents:
@@ -127,7 +130,7 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `apps/cli/src/configure.ts` | `batonix configure`: asks for the workspace, the agent (provider, model, effort) of the default and of each role, and the gates, then saves them with `saveUserConfig`. |
 | `apps/cli/src/prompts.ts` | The `Prompter` the interactive commands ask through (`@inquirer/prompts` in the terminal, a script in tests); Ctrl+C, Ctrl+D or Esc at any question becomes `PromptCancelled`. |
 | `apps/cli/src/remove.ts` | `batonix remove <project>`: shows the folders that go, asks for the project's name typed back (or `--yes`), then `removeProject`. |
-| `apps/cli/src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate or pause. |
+| `apps/cli/src/runner.ts` | Runs the graph (`drive`), reads its state (`inspect`), asks the human at a gate, in the idea discussion or at a pause. |
 | `apps/cli/src/version.ts` | `BATONIX_VERSION`, imported from `package.json` (inlined into the bundle at build time). |
 | `packages/core/src/config.ts` | Reads `pipelines/default.yaml` from `@batonix/assets` with the user's file laid over it (or `$BATONIX_PIPELINE` alone): workspace folder, limits (incl. `max_tasks`), gates, the agent and effort of every role (`defaults.agent` / `defaults.effort`, `roles.<id>.agent` / `.effort`) and its limits, the `brief` for every prompt. `parsePipelineConfig` validates a pipeline yaml (`Fatal` with every problem); `parseAgentRef` reads `"<provider>/<model>"`; `roleAgent` and `roleEffort` pick a role's agent and effort; `settingsFiles` names the files the settings come from; `resetPipelineConfigCache` makes the next load read the files again. |
 | `packages/core/src/user-config.ts` | The user's settings, `~/.batonix/config.yaml` (`$BATONIX_CONFIG`): `readUserConfig`, `mergeSettings` (lays it over default.yaml; `null` removes a bundled key), `saveUserConfig` (writes only what differs from default.yaml, keeping the file's comments and other keys; through a temporary file and a rename, so a killed run never leaves half a file). |
@@ -140,15 +143,16 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/orchestrator/src/graph/state.ts` | The graph state (what the graph remembers between steps) and the types for stops. |
 | `packages/orchestrator/src/graph/graph.ts` | The graph itself: nodes, transitions, SQLite. |
 | `packages/orchestrator/src/nodes/stage-runner.ts` | Runs one stage through its agent: retries, validation, resume, pauses. The most important file. |
-| `packages/orchestrator/src/nodes/role-node.ts` | Document stages (BA … Tech Lead): the agent works in the product repo, the result is checked against a template. |
+| `packages/orchestrator/src/nodes/role-node.ts` | Document stages (Product Strategist, BA … Tech Lead): the agent works in the product repo, the result is checked against a template. `makeDiscussionRoleNode` for a stage the human talks to. |
 | `packages/orchestrator/src/nodes/task-role-nodes.ts` | Task stages (QA, Developer, Reviewer): the agent works in the task's worktree, the result is checked with the product's own commands and the review verdict. |
 | `packages/orchestrator/src/nodes/pick-task-node.ts` | Start of a task-loop round: picks the next ready task and opens its worktree. |
 | `packages/orchestrator/src/nodes/merge-task-node.ts` | End of a round: merges the task branch and removes the worktree. |
 | `packages/orchestrator/src/nodes/gate-node.ts` | The gate node: waits for approve / reject. |
+| `packages/orchestrator/src/nodes/discussion-node.ts` | The discussion node: shows the agent's reply, waits for the human's answer or acceptance; `ideaNeedsDiscussion` for the START router. |
 | `packages/orchestrator/src/nodes/pause-node.ts` | The pause node: waits for a human after a rate limit, expired login or block. |
 | `packages/orchestrator/src/roles/roles.ts` | Loads `roles/<id>.md` (frontmatter + instruction text) and adds the agent and limits from the pipeline. |
 | `packages/orchestrator/src/roles/agent-check.ts` | Checks every role's agent before the graph runs (`assertRoleAgents`); `checkRoleAgents` and `usedProviders` for `batonix doctor`. |
-| `packages/orchestrator/src/roles/prompts.ts` | Builds the task text for each agent run. |
+| `packages/orchestrator/src/roles/prompts.ts` | Builds the task text for each agent run, and the conversation variants for the idea discussion. |
 | `packages/orchestrator/src/artifacts/validate.ts` | Checks that an agent's document matches its template. |
 | `packages/orchestrator/src/artifacts/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
 | `packages/orchestrator/src/artifacts/review.ts` | Reads the reviewer's report: the verdict in its frontmatter and the blocking findings. |
@@ -161,7 +165,7 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/adapters/src/antigravity/antigravity-account.ts` | What `agy` tells about the account for free: its models (`agy models`) and quota (`agy usage --json`). |
 | `packages/adapters/src/process.ts` | Process plumbing under `CliAdapter`: spawn, JSON lines, timeout, exit. |
 | `packages/adapters/src/registry.ts` | Map of "provider id → adapter". |
-| `packages/workspace/src/project.ts` | Creating, finding and deleting product repos (`projectFolders`, `removeProject`: the repo and its `<name>.worktrees/`). |
+| `packages/workspace/src/project.ts` | Reading the idea (`readIdea`: a file, or text with `--discuss`), creating, finding and deleting product repos (`projectFolders`, `removeProject`: the repo and its `<name>.worktrees/`). |
 | `packages/workspace/src/git.ts` | git wrappers: commit, reset, HEAD, branches, changed files. |
 | `packages/workspace/src/worktree.ts` | A git worktree and branch per task; merging the branch back. |
 | `packages/workspace/src/product-commands.ts` | Reads the product's `batonix.yaml` (install / check / test commands) and runs them. |
@@ -221,6 +225,9 @@ graph TD
   picknode --> worktree[workspace/worktree.ts]
   mergenode --> worktree
   graphts --> gatenode[orchestrator/nodes/gate-node.ts]
+  graphts --> discussionnode[orchestrator/nodes/discussion-node.ts]
+  discussionnode --> git
+  discussionnode --> project
   graphts --> pausenode[orchestrator/nodes/pause-node.ts]
   graphts --> state[orchestrator/graph/state.ts]
   runnerts --> roles[orchestrator/roles/roles.ts]
@@ -280,6 +287,7 @@ export const BatonixState = Annotation.Root({
   stages:   Annotation<Record<string, StageStatus>>({ reducer: merge, default: () => ({}) }),
   gates:    Annotation<Record<string, GateRecord>>({ reducer: merge, default: () => ({}) }),
   feedback: Annotation<Record<string, string>>({ reducer: merge, default: () => ({}) }),
+  discussionMessage: Annotation<string>({ reducer: (_a, b) => b, default: () => "" }),
   tasks:    Annotation<Record<string, "done">>({ reducer: merge, default: () => ({}) }),
   currentTask: Annotation<CurrentTask | null>({ reducer: (_a, b) => b, default: () => null }),
   pause:    Annotation<PauseInfo | null>({ reducer: (_a, b) => b, default: () => null }),
@@ -311,7 +319,8 @@ LangGraph applies the reducers to the returned fields and gets the new state.
 
 Says which node runs next:
 
-- **Plain** `addEdge(A, B)`: after A, always B. We have one: `START → business-analyst`.
+- **Plain** `addEdge(A, B)`: after A, always B. We have none: even the entry from `START`
+  is conditional (see section 4).
 - **Conditional** `addConditionalEdges(A, router, destinations)`: after A, the function
   `router(state)` is called and returns the name of the next node. `destinations` lists every
   possible answer (LangGraph needs it to validate the graph and to draw it).
@@ -367,7 +376,11 @@ things that are safe to repeat (in our case, building the `payload`).
 
 ```mermaid
 graph LR
-  START((START)) --> BA[business-analyst]
+  START((START)) -- "--discuss" --> PS[product-strategist]
+  PS --> DI[discuss_idea]
+  DI -- reply --> PS
+  DI -- accept --> BA
+  START -- "idea file" --> BA[business-analyst]
   BA --> GP[gate_prd]
   GP -- approve --> DS[designer]
   GP -- reject --> BA
@@ -396,6 +409,8 @@ The nodes:
 
 | Node | Created by | What it does |
 |---|---|---|
+| `product-strategist` | `makeDiscussionRoleNode("product-strategist", "discuss_idea")` | Only with `--discuss`. Rewrites the draft `docs/00-idea.md` from `docs/00-idea-raw.md` and the human's answers, and replies with proposals and questions (kept in `discussionMessage`). |
+| `discuss_idea` | `makeDiscussionNode({ id: "idea", stage: "product-strategist", nextNodeOnAccept: "business-analyst" })` | Stops the graph with the agent's reply; a reply goes back to the Product Strategist, acceptance to the BA. |
 | `business-analyst` | `makeRoleNode("business-analyst", "gate_prd")` | Writes the PRD (`docs/01-prd.md`). |
 | `gate_prd` | `makeGateNode({ id: "prd", stage: "business-analyst", nextNodeOnApprove: "designer" })` | Stops the graph and waits for approve/reject of the PRD. |
 | `designer` | `makeRoleNode("designer", "data-analyst")` | Writes the UX spec (`docs/02-ux-spec.md`). |
@@ -431,6 +446,13 @@ const route = (state) => (state.pause ? "await_human" : state.next || END);
 - If a node returned `pause` (something went wrong and a human is needed), the router sends
   the graph to `await_human`, regardless of `next`.
 - An empty `next` means the end.
+
+The entry has its own router, `routeStart`: `product-strategist` when
+`ideaNeedsDiscussion(projectDir)` (the repo has `docs/00-idea-raw.md` but no
+`docs/00-idea.md`, which is what `batonix run --discuss` creates), else `business-analyst`.
+It reads the files rather than a state field, so a run whose graph never got its first
+checkpoint (`batonix resume` then starts it with `{ projectDir }` alone) still starts in the
+right place.
 
 This keeps the transition logic next to the node logic (in the `nodes/*-node.ts` files), and `graph.ts` stays
 a short list of which nodes exist.
@@ -468,7 +490,7 @@ Opens this project's SQLite database, compiles the graph and returns a `config` 
 | Folder | Files | About |
 |---|---|---|
 | `graph/` | `graph.ts`, `state.ts` | the LangGraph graph and the state it carries |
-| `nodes/` | `stage-runner.ts`, `role-node.ts`, `task-role-nodes.ts`, `pick-task-node.ts`, `merge-task-node.ts`, `gate-node.ts`, `pause-node.ts` | what each kind of node does |
+| `nodes/` | `stage-runner.ts`, `role-node.ts`, `task-role-nodes.ts`, `pick-task-node.ts`, `merge-task-node.ts`, `gate-node.ts`, `discussion-node.ts`, `pause-node.ts` | what each kind of node does |
 | `roles/` | `roles.ts`, `prompts.ts` | who the agents are and what they are told |
 | `artifacts/` | `validate.ts`, `tasks.ts`, `review.ts`, `frontmatter.ts` | checking the documents, task files and review reports agents write |
 | (root) | `budget.ts`, `usage-report.ts` | the subscription budget and how usage is shown |
@@ -486,9 +508,13 @@ Besides `BatonixState` (see section 3), this file has the types for stops:
 - `CurrentTask`: the task the loop works on: id, title, type, branch, base branch, worktree
   folder, the test files QA wrote, and how many times the reviewer sent it back.
 - `GatePayload`: what to show at a gate: gate id, stage, files to review.
-- `InterruptPayload = GatePayload | PauseInfo`: what a node passes to `interrupt()`.
-- `GateAnswer` (`approve` / `reject` + comment) and `PauseAnswer`
-  (`continue` / `retry` / `abort`): the human's answers, delivered via `Command({ resume })`.
+- `DiscussionPayload`: what to show in a discussion: its id (`idea`), the stage, the draft,
+  and the agent's last reply (`message`).
+- `InterruptPayload = GatePayload | DiscussionPayload | PauseInfo`: what a node passes to
+  `interrupt()`.
+- `GateAnswer` (`approve` / `reject` + comment), `DiscussionAnswer` (`reply` + message, or
+  `accept`) and `PauseAnswer` (`continue` / `retry` / `abort`): the human's answers,
+  delivered via `Command({ resume })`.
 
 State fields:
 
@@ -496,8 +522,9 @@ State fields:
 |---|---|
 | `projectDir` | Path to the product repo. Set once by `batonix run`. |
 | `stages` | Status of each stage: `done` / `paused` / `blocked`. |
-| `gates` | Gate decisions: `approved` / `rejected`, comment, time. |
-| `feedback` | A comment for the next run of a role (a gate rejection, review findings for the developer). |
+| `gates` | Gate decisions: `approved` / `rejected`, comment, time. Accepting the idea in the discussion is recorded as `idea: approved`. |
+| `feedback` | A comment for the next run of a role (a gate rejection, review findings for the developer, the human's answer in the idea discussion). |
+| `discussionMessage` | The Product Strategist's last reply, shown by `discuss_idea`. |
 | `tasks` | Tasks already merged: `{ "T-001": "done" }`. |
 | `currentTask` | The task in progress (`CurrentTask`), `null` between tasks. |
 | `pause` | When not `null`, the graph must go to `await_human`. |
@@ -548,7 +575,7 @@ node that builds the stage adds the five fields that differ:
 | `cwd` | the product repo | the task's worktree |
 | `brief` (what the prompt says) | inputs, outputs and template from the role file | built per task: task file, branch, protected test files… |
 | `validate(entry)` | template check of each output | changed files, product commands, review verdict |
-| `finish(entry)` | `{ next: nextNodeOnSuccess }` | the next node of the loop, plus `currentTask` / `feedback` updates |
+| `finish(entry, reply)` | `{ next: nextNodeOnSuccess }`; the Product Strategist also stores `reply` (the agent's final message) as `discussionMessage` | the next node of the loop, plus `currentTask` / `feedback` updates |
 
 `StageRun` carries the journal entry and the `RunMode` of the next agent run: `fresh` (the
 full task), `interrupted` ("finish what you started"), `quality` ("fix these problems") or
@@ -560,11 +587,11 @@ The steps, in the order the file defines them:
 |---|---|
 | `pauseIfOverBudget` | Before anything else: if the last limit windows in the usage ledger are past the `budget` thresholds and have not reset yet, the stage returns a `rate_limit` pause (see section 15). |
 | `startOrContinueRun` | A journal entry with `status: "running"` means the last run never finished: `continueRun` keeps the **same agent session** in mode `interrupted` or `quality`. A finished entry plus feedback for the role (a gate rejection, review findings) → `reviseRun` continues **the same session** in mode `revision`, so the agent keeps its context. Otherwise `startRun`: new `sessionId`, `headBefore` = current HEAD of `cwd`, attempt 1, mode `fresh`. |
-| `runAgentOnce` | Shows the live line (`progress.agentStarted` / `agentStopped`) around `readAgentRun`, which builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: every event → printed, `session` → `markSessionStarted`, `done` / `error` → remembered. Then `recordUsage` appends the run's usage (from `done` / `error`) to `.batonix/usage.jsonl`. |
-| `promptFor` | A new session gets `taskPrompt` (full task); a resumed one gets `revisionPrompt`, `qualityPrompt` or `interruptedPrompt`. |
+| `runAgentOnce` | Shows the live line (`progress.agentStarted` / `agentStopped`) around `readAgentRun`, which builds the `AgentTask` (`buildAgentTask`), runs the adapter and reads its events: every event → printed, `session` → `markSessionStarted`, `done` / `error` → remembered. Then `recordUsage` appends the run's usage (from `done` / `error`) to `.batonix/usage.jsonl`. The `done` event's `summary` is kept as the run's `reply`. |
+| `promptFor` | A new session gets `taskPrompt` (full task); a resumed one gets `revisionPrompt` (`discussionPrompt` when the brief has a `conversation`), `qualityPrompt` or `interruptedPrompt`. |
 | `reactToError` | A flat list of reactions, see below. Returns `stop(update)` or `retry(run)`. |
 | `retryWithProblems` | Attempt + 1, mode `quality`, the problems go into the next prompt. |
-| `completeStage` | git commit in `cwd` as `batonix/<role>`, journal `done`, the `✔` and `Σ` lines, then merges in what `finish` returned. |
+| `completeStage` | git commit in `cwd` as `batonix/<role>`, journal `done`, the `✔` and `Σ` lines, then merges in what `finish(entry, reply)` returned. |
 
 `reactToError`:
 
@@ -587,6 +614,14 @@ That keeps the "wait for a human" logic in one place.
 works in the product repo, reads `inputs`, writes `outputs`, and `validate` checks each
 output (`validateOutput`): an output ending in `/` is a folder of task files
 (`validateTaskFolder`), anything else is one document (`validateArtifact`).
+
+`makeDiscussionRoleNode(roleId, discussionNode)` builds the same stage for a role the human
+talks to (the Product Strategist): its brief gets a `conversation` (the reply format: what
+changed, proposals, numbered questions with defaults), and its `finish` stores the agent's
+final reply as `discussionMessage` and goes to the discussion node. Every turn is one
+`runStage`: the first starts a session, each answer of the human comes back as `feedback`
+and continues **the same session** (`reviseRun`, `discussionPrompt`); the draft is
+template-checked and committed every turn.
 
 ### nodes/task-role-nodes.ts: QA, Developer, Reviewer (`makeTaskRoleNode`)
 
@@ -631,6 +666,18 @@ skipped. That matters because LangGraph reruns a node that was interrupted.
    - `reject` → stores the comment in `feedback[gate.stage]` and sets `next = gate.stage`:
      the graph goes back to that stage (for `gate_prd` the BA, for `gate_arch` the
      Architect), which gets the comment in its task.
+
+### nodes/discussion-node.ts: the discussion node (`makeDiscussionNode`)
+
+1. `interrupt(payload)` with the agent's last reply (`state.discussionMessage`) and the
+   draft. Unlike a gate it cannot be switched off in `gates`.
+2. After resume, `commitCustomerEdits` commits what the human edited in the draft as
+   `discussion(idea): customer edits`; then:
+   - `reply` → the answer goes to `feedback[stage]`, `next = stage`: the Product Strategist
+     runs again in the same session and updates the draft;
+   - `accept` → `gates.idea = approved`, `next = nextNodeOnAccept` (`business-analyst`).
+
+`ideaNeedsDiscussion(projectDir)` is the START router's test (section 4).
 
 ### nodes/pause-node.ts: the pause node (`pauseNode`)
 
@@ -707,8 +754,9 @@ before it creates the product repo, and `drive()` before every graph run.
 
 ### role-ids.ts (`@batonix/core`)
 
-`ROLE_IDS` is the list of all roles (`business-analyst`, `designer`, `data-analyst`,
-`architect`, `tech-lead`); `RoleId` is the type "one of them". The test
+`ROLE_IDS` is the list of all roles (`product-strategist`, `business-analyst`, `designer`,
+`data-analyst`, `architect`, `tech-lead`, `qa`, `developer`, `reviewer`); `RoleId` is the
+type "one of them". `TASK_ROLE_IDS` are the three that run inside the task loop. The test
 `packages/orchestrator/tests/roles.test.ts` checks that the list matches the files in
 `packages/assets/roles/`.
 
@@ -734,6 +782,11 @@ An agent gets its instructions from **four layers**:
   stage runner passes it from the config), `feedbackSection` (a rejection comment or review findings) and `problemsSection`
   (the problems from the last validation).
 - `revisionPrompt(feedback)`: to continue a finished session after feedback.
+- A brief with a `conversation` (`{ replyFormat }`, the idea discussion) changes the
+  endings: instead of "work autonomously, reply briefly" every prompt asks for the reply the
+  human will read, in `replyFormat`; feedback is presented as the customer's answer, and a
+  finished session is continued with `discussionPrompt(answer, conversation)` instead of
+  `revisionPrompt`.
 - `interruptedPrompt()`: to continue a session after a failure: "check what is already done
   and finish".
 - `qualityPrompt(problems)`: to continue a session after failed validation.
@@ -890,11 +943,16 @@ while (next !== undefined) {
   means exit with the graph waiting in SQLite, an answer becomes
   `new Command({ resume: answer })` for the next iteration.
 
-### handleInterrupt → askGate / askToWait / askBlocked
+### handleInterrupt → askGate / askDiscussion / askToWait / askBlocked
 
 - **Gate** in a terminal: `[a]pprove [e]dit [r]eject [q]uit`. `e` opens the document in
   `$VISUAL` / `$EDITOR` / `vi`. When stdin is not a terminal (script, CI) it prints the
   `batonix approve` / `batonix reject` commands and exits.
+- **Discussion** (`askDiscussion`): prints the agent's reply and the draft path; in a
+  terminal a `You >` prompt where text is the answer, `/accept` accepts the draft, `/edit`
+  opens it in the editor and `/quit` leaves the graph waiting. Without a terminal it prints
+  the `batonix reply` / `batonix approve` commands and exits. Never answered automatically,
+  not even under `batonix resume`.
 - **Pause** `rate_limit` / `auth` (`askToWait`): under `batonix resume`
   (`autoContinue: true`) it answers `continue` right away; otherwise it prints what to do
   (wait until the reset time, or log in) and exits.
@@ -912,17 +970,18 @@ Terminal questions go through `withTerminal` (opens and always closes readline) 
 `apps/cli/src/cli.ts`; `--version` prints `BATONIX_VERSION` from `version.ts`). The top of
 the file is a table of commands (`commander`); each command points to a named handler
 function defined further down
-(`runIdea`, `resumeProject`, `decideGate`, `abortPipeline`, `showStatus`, `showLogs`,
+(`runIdea`, `resumeProject`, `approve`, `answerDiscussion`, `decideGate`, `abortPipeline`, `showStatus`, `showLogs`,
 `showCost`, `listAllProjects`, `removeProjectFolders`, `configureSettings`, `checkSetup`).
 
 | Command | What it calls |
 |---|---|
-| `batonix run <idea.md> [-n name] [-w folder]` | `initProject()` creates the product repo → `drive(project, { projectDir })`, a new graph run. |
+| `batonix run <idea> [-n name] [-w folder] [--discuss]` | `readIdea()` reads the idea (a file; with `--discuss` also text, the project name then comes from its first words) → `initProject()` creates the product repo → `drive(project, { projectDir })`, a new graph run. With `--discuss` it starts with the Product Strategist. |
+| `batonix reply [project] -m "…"` | Checks the graph is waiting in a discussion → `drive(project, Command({ resume: { action: "reply", message } }))`. |
 | `batonix status [project]` | `inspect()` + the journal. Prints the stages (task stages as `T-003/developer`), gate decisions, how many tasks are merged and the current one, the project's usage line (`used $… · Claude 5h …%`), and where the graph is waiting. |
-| `batonix approve [project]` | Checks the graph is stopped at a gate → `drive(project, Command({ resume: { decision: "approve" } }))`. |
+| `batonix approve [project]` | At a gate → `drive(project, Command({ resume: { decision: "approve" } }))`; in a discussion it accepts the draft (`{ action: "accept" }`). |
 | `batonix reject [project] -m "…"` | The same with `decision: "reject"` and the comment. |
 | `batonix resume [project]` | Looks at `inspect()` and picks a case (see below). |
-| `batonix abort [project]` | Only for a pause or block: `Command({ resume: { action: "abort" } })`. |
+| `batonix abort [project]` | Only for a pause or block (not a gate or discussion): `Command({ resume: { action: "abort" } })`. |
 | `batonix logs <stage> [project]` | `<stage>` is a role id or a task stage (`T-003/developer`). Reads `.batonix/runs/<stage>.jsonl` (the agent CLI's raw output), has the adapter whose format it is replay it (`readLog`) and prints the sessions, tool calls, text and results. |
 | `batonix cost [project]` | Reads `.batonix/usage.jsonl` and prints `costReport()`: tables by stage, by task and by model (runs, turns, input, cache read / write, output, API $), the total and the last limit windows seen. |
 | `batonix list` | `listProjects()` finds every product repo in the workspace; for each, `inspect()` + `whereStoppedLine` show where it stands. |
@@ -936,7 +995,7 @@ function defined further down
 // The project was created but the graph never got its first checkpoint.
 if (!started) return drive(project, { projectDir: project.dir });
 
-if (interrupt) return answerInterrupt(project, interrupt);   // gate or pause
+if (interrupt) return answerInterrupt(project, interrupt);   // gate, discussion or pause
 
 // The process died in the middle of a node: continue from the last checkpoint.
 if (snapshot.next.length > 0) return drive(project, null);
@@ -1175,9 +1234,14 @@ never allow that.
 
 ### project.ts
 
-- `initProject(idea, { name, workspace })` creates the product repo in named steps:
+- `readIdea(arg, { discuss })` returns an `IdeaSource` (`text`, `defaultName`): an existing
+  file gives its text and file name; otherwise, with `discuss`, the argument is the idea
+  itself and its first words name the project; otherwise `Fatal` "idea file not found".
+- `initProject(idea, { name, workspace, discuss })` creates the product repo in named steps:
   `assertNoProjectYet`, `createFolders` (+ `git init`), `writeIdeaAndRules`
-  (`docs/00-idea.md`, `AGENTS.md` + the `CLAUDE.md` link, `.gitignore` with `.batonix/`),
+  (the idea into `IDEA_FILE` = `docs/00-idea.md`, or with `discuss` into `RAW_IDEA_FILE` =
+  `docs/00-idea-raw.md`, leaving `docs/00-idea.md` to the Product Strategist; `AGENTS.md` +
+  the `CLAUDE.md` link, `.gitignore` with `.batonix/`),
   `copyArtifactTemplates` (into `.batonix/templates/`), then the first commit.
 - `resolveProject(arg)` finds a project from the CLI argument: a path or a name in the
   workspace; without an argument, the current folder or the only project in the workspace.
@@ -1335,7 +1399,9 @@ Why there are two levels:
 Product repo (`~/batonix-workspace/<name>/`):
 
 ```
-docs/00-idea.md            the original idea (agents do not change it)
+docs/00-idea.md            the idea: the original, or with --discuss the Product Strategist's
+                           draft the human accepted (no agent changes it after that)
+docs/00-idea-raw.md        only with --discuss: the human's own first words
 docs/01-prd.md             the PRD from the BA
 docs/02-ux-spec.md         the UX spec from the Designer
 docs/03-data-model.md      the data model from the Data Analyst
@@ -1382,7 +1448,7 @@ packages/<name>/           one internal package each: src/, tests/, package.json
 packages/assets/
   roles/<id>.md            one role each: frontmatter + instructions (layer 2)
   templates/AGENTS.md      copied into every product repo
-  templates/*.md           prd, ux-spec, data-model, architecture, task, review
+  templates/*.md           idea, prd, ux-spec, data-model, architecture, task, review
   pipelines/default.yaml   workspace, limits, gates, budget, the agent of every role
 package.json, pnpm-workspace.yaml, turbo.json, biome.json   the workspace (section 16)
 ```
@@ -1422,7 +1488,8 @@ end-to-end tests replace the agent CLI:
   `@batonix/fake-agent`), an executable script that accepts the same arguments as
   `claude -p`.
 - The fake finds the role from the `# Role: …` line of `--append-system-prompt`, writes a
-  canned result into its working directory (filled templates, two tasks: a setup task and a
+  canned result into its working directory (filled templates, the Product Strategist's
+  draft and a reply with a question, two tasks: a setup task and a
   feature, a shell-script "test", the implementation, a review), and prints stream-json
   events like claude does.
 - It logs every call to `$FAKE_CLAUDE_STATE/calls.jsonl` (role, folder, prompt, session id,
@@ -1454,6 +1521,7 @@ standing in for the CLI.
 | Scenario | What it proves |
 |---|---|
 | happy path | the stages run in order, both tasks are merged, the worktree is removed |
+| idea discussion | `--discuss` starts with the Product Strategist and stops with its reply; an answer continues the **same** session with the answer in the prompt; accepting runs the BA and the rest |
 | `review-changes` | the reviewer's findings reach the **same** developer session (`--resume`, revision prompt) |
 | `developer-incomplete` | a failed `test` command comes back to the developer as a validation problem |
 | `architect-rate-limit` | the graph pauses with `rate_limit` and finishes after `continue` |

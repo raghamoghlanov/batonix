@@ -13,6 +13,7 @@ import { appendUsage, latestLimits, readUsage } from "@batonix/workspace/usage";
 import { budgetBreach, percent, windowLabel } from "../budget.ts";
 import type { BatonixStateT, BatonixUpdate, PauseInfo } from "../graph/state.ts";
 import {
+  discussionPrompt,
   interruptedPrompt,
   qualityPrompt,
   revisionPrompt,
@@ -50,8 +51,11 @@ export interface Stage {
   readableDirs: string[];
   /** The orchestrator's own check of the result; an empty list means done. */
   validate: (entry: JournalEntry) => string[];
-  /** The stage's own part of the update after success: at least `next`. */
-  finish: (entry: JournalEntry) => BatonixUpdate;
+  /**
+   * The stage's own part of the update after success: at least `next`. `reply`
+   * is the agent's final message of its last run.
+   */
+  finish: (entry: JournalEntry, reply: string) => BatonixUpdate;
 }
 
 /** The fields every stage resolves the same way; the caller adds the rest. */
@@ -67,6 +71,13 @@ type RunMode = "fresh" | "interrupted" | "quality" | "revision";
 interface StageRun {
   entry: JournalEntry;
   mode: RunMode;
+}
+
+/** What one agent run left: the journal entry, its error or its final reply. */
+interface AgentAttempt {
+  entry: JournalEntry;
+  error?: BatonixError;
+  reply: string;
 }
 
 /** After an agent error the runner either stops with an update or tries again. */
@@ -121,7 +132,7 @@ export async function runStage(stage: Stage): Promise<BatonixUpdate> {
 
     const problems = stage.validate(run.entry);
 
-    if (problems.length === 0) return completeStage(stage);
+    if (problems.length === 0) return completeStage(stage, attempt.reply);
 
     run = retryWithProblems(stage, run, problems);
   }
@@ -184,10 +195,7 @@ function reviseRun(stage: Stage, previous: JournalEntry): StageRun {
 // --- Running the agent --------------------------------------------------------
 
 /** One agent run, with the live "working…" line shown while it lasts. */
-async function runAgentOnce(
-  stage: Stage,
-  run: StageRun,
-): Promise<{ entry: JournalEntry; error?: BatonixError }> {
+async function runAgentOnce(stage: Stage, run: StageRun): Promise<AgentAttempt> {
   progress.agentStarted(stage.cwd);
 
   try {
@@ -197,12 +205,10 @@ async function runAgentOnce(
   }
 }
 
-async function readAgentRun(
-  stage: Stage,
-  run: StageRun,
-): Promise<{ entry: JournalEntry; error?: BatonixError }> {
+async function readAgentRun(stage: Stage, run: StageRun): Promise<AgentAttempt> {
   let entry = run.entry;
   let finished = false;
+  let reply = "";
   let error: BatonixError | undefined;
   let usage: AgentUsage | undefined;
 
@@ -211,6 +217,7 @@ async function readAgentRun(
 
     if (event.type === "session") entry = markSessionStarted(stage, entry, event.sessionId);
     if (event.type === "done") finished = true;
+    if (event.type === "done") reply = event.summary;
     if (event.type === "error") error = event.error;
     if (event.type === "done" || event.type === "error") usage = event.usage;
   }
@@ -221,7 +228,7 @@ async function readAgentRun(
     error = new BatonixError("Transient", "the agent exited without a result");
   }
 
-  return { entry, error };
+  return { entry, error, reply };
 }
 
 /** One line in .batonix/usage.jsonl per agent run that reported its usage. */
@@ -272,10 +279,17 @@ function promptFor(stage: Stage, run: StageRun, resume: boolean): string {
     });
   }
 
-  if (run.mode === "revision" && stage.feedback) return revisionPrompt(stage.feedback);
-  if (run.mode === "quality") return qualityPrompt(run.entry.problems ?? []);
+  const { conversation } = stage.brief;
 
-  return interruptedPrompt();
+  if (run.mode === "revision" && stage.feedback) return revisionFor(stage.feedback, conversation);
+  if (run.mode === "quality") return qualityPrompt(run.entry.problems ?? [], conversation);
+
+  return interruptedPrompt(conversation);
+}
+
+/** Feedback on a finished session: a rework comment, or the human's answer in a conversation. */
+function revisionFor(feedback: string, conversation: StageBrief["conversation"]): string {
+  return conversation ? discussionPrompt(feedback, conversation) : revisionPrompt(feedback);
 }
 
 function markSessionStarted(stage: Stage, entry: JournalEntry, sessionId: string): JournalEntry {
@@ -428,7 +442,7 @@ function firstLines(problems: string[]): string {
   return problems.map((problem) => problem.split("\n")[0]).join("; ");
 }
 
-function completeStage(stage: Stage): BatonixUpdate {
+function completeStage(stage: Stage, reply: string): BatonixUpdate {
   const message = `batonix(${stage.key}): ${stage.brief.outputs.join(", ")}`;
 
   commitAll(stage.cwd, message, roleAuthor(stage.roleId));
@@ -442,7 +456,7 @@ function completeStage(stage: Stage): BatonixUpdate {
   progress.stageDone(stage.key, stage.who, stage.startedAt, stage.brief.outputs);
   progress.usage(stageSummary(readUsage(stage.project), stage.key));
 
-  const own = stage.finish(done);
+  const own = stage.finish(done, reply);
 
   return {
     pause: null,

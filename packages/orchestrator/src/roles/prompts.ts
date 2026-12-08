@@ -10,6 +10,14 @@ export interface StageBrief {
   /** Absolute path, so it works from a worktree too. */
   templatePath?: string;
   notes: string[];
+  /** Set when a human reads every reply and answers it (the idea discussion). */
+  conversation?: Conversation;
+}
+
+/** A stage the human talks to: each run ends with a reply the human answers. */
+export interface Conversation {
+  /** What the agent's final reply must contain. */
+  replyFormat: string;
 }
 
 /**
@@ -29,11 +37,20 @@ export function taskPrompt(
     ...outputsSection(brief),
     ...notesSection(brief),
     ...pipelineBriefSection(opts.pipelineBrief),
-    ...feedbackSection(opts.feedback),
+    ...feedbackSection(opts.feedback, brief.conversation),
     ...problemsSection(opts.problems),
-    "Work autonomously: there is no one to ask. Write down anything unclear in your output.",
-    "At the end reply briefly (up to 5 lines): what was done and which files were changed.",
+    ...closingLines(brief.conversation, [
+      "Work autonomously: there is no one to ask. Write down anything unclear in your output.",
+      "At the end reply briefly (up to 5 lines): what was done and which files were changed.",
+    ]),
   ].join("\n");
+}
+
+/** How a run ends: a short report, or in a conversation the reply the human answers. */
+function closingLines(conversation: Conversation | undefined, report: string[]): string[] {
+  if (!conversation) return report;
+
+  return ["The customer reads your final reply and answers it.", conversation.replyFormat];
 }
 
 function inputsSection(brief: StageBrief): string[] {
@@ -77,12 +94,21 @@ function templateLines(brief: StageBrief): string[] {
   ];
 }
 
-function feedbackSection(feedback: string | undefined): string[] {
+function feedbackSection(feedback: string | undefined, conversation?: Conversation): string[] {
   if (!feedback) return [];
+
+  if (conversation) {
+    return [
+      "The customer answered your last reply:",
+      quote(feedback),
+      "Read the current version of your output and update it according to the answer.",
+      "",
+    ];
+  }
 
   return [
     "IMPORTANT: the customer sent the previous version back for rework. Their comment:",
-    `> ${feedback.replaceAll("\n", "\n> ")}`,
+    quote(feedback),
     "Read the current version of your output and revise it according to the comment.",
     "",
   ];
@@ -98,19 +124,22 @@ function problemsSection(problems: string[] | undefined): string[] {
   ];
 }
 
-export function interruptedPrompt(): string {
+export function interruptedPrompt(conversation?: Conversation): string {
   return [
     "Your work was interrupted (a crash or an orchestrator restart).",
     "Check what is already done in the files and finish the task.",
-    "At the end reply briefly: what was done and which files were created.",
+    ...closingLines(conversation, [
+      "At the end reply briefly: what was done and which files were created.",
+    ]),
   ].join("\n");
 }
 
-export function qualityPrompt(problems: string[]): string {
+export function qualityPrompt(problems: string[], conversation?: Conversation): string {
   return [
     "Automatic validation of the result failed:",
     ...problems.map((p) => `- ${p}`),
     "Fix your work so that all problems are gone. Do not change anything else unless necessary.",
+    ...closingLines(conversation, []),
   ].join("\n");
 }
 
@@ -118,8 +147,22 @@ export function qualityPrompt(problems: string[]): string {
 export function revisionPrompt(feedback: string): string {
   return [
     "Your previous result was sent back for rework. The comment:",
-    `> ${feedback.replaceAll("\n", "\n> ")}`,
+    quote(feedback),
     "Revise your work according to the comment. Do not change anything else unless necessary.",
     "At the end reply briefly: what was changed.",
   ].join("\n");
+}
+
+/** For a conversation: the human answered the agent's last reply. */
+export function discussionPrompt(answer: string, conversation: Conversation): string {
+  return [
+    "The customer answered your last reply:",
+    quote(answer),
+    "Update your output according to the answer. Keep everything they did not ask to change.",
+    ...closingLines(conversation, []),
+  ].join("\n");
+}
+
+function quote(text: string): string {
+  return `> ${text.replaceAll("\n", "\n> ")}`;
 }

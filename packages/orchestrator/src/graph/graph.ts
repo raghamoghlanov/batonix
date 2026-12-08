@@ -1,18 +1,20 @@
 import type { Project } from "@batonix/workspace/project";
 import { END, START, StateGraph } from "@langchain/langgraph";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
+import { ideaNeedsDiscussion, makeDiscussionNode } from "../nodes/discussion-node.ts";
 import { makeGateNode } from "../nodes/gate-node.ts";
 import { mergeTaskNode } from "../nodes/merge-task-node.ts";
 import { pauseNode } from "../nodes/pause-node.ts";
 import { pickTaskNode } from "../nodes/pick-task-node.ts";
-import { makeRoleNode } from "../nodes/role-node.ts";
+import { makeDiscussionRoleNode, makeRoleNode } from "../nodes/role-node.ts";
 import { makeTaskRoleNode } from "../nodes/task-role-nodes.ts";
 import { BatonixState, type BatonixStateT } from "./state.ts";
 
 /**
  * The Batonix pipeline as a LangGraph state machine:
  *
- *   BA → GATE prd → Designer → Data Analyst → Architect → GATE arch → Tech Lead → GATE tasks
+ *   [Product Strategist ⇄ discussion with the human, only with --discuss]
+ *      → BA → GATE prd → Designer → Data Analyst → Architect → GATE arch → Tech Lead → GATE tasks
  *      → task loop → end
  *
  * Task loop, one task at a time, each in its own worktree:
@@ -24,6 +26,8 @@ import { BatonixState, type BatonixStateT } from "./state.ts";
  * node when a stage needs a human (rate limit, login, blocked).
  */
 const NODE_NAMES = [
+  "product-strategist",
+  "discuss_idea",
   "business-analyst",
   "gate_prd",
   "designer",
@@ -49,8 +53,22 @@ const DESTINATIONS: NextNode[] = [...NODE_NAMES, END];
 
 const route = (state: BatonixStateT): string => (state.pause ? "await_human" : state.next || END);
 
+/** The first node: the idea discussion when the run asked for it, else the BA. */
+const routeStart = (state: BatonixStateT): NodeName =>
+  ideaNeedsDiscussion(state.projectDir) ? "product-strategist" : "business-analyst";
+
 export function buildGraph() {
   return new StateGraph(BatonixState)
+    .addNode("product-strategist", makeDiscussionRoleNode("product-strategist", "discuss_idea"))
+    .addNode(
+      "discuss_idea",
+      makeDiscussionNode({
+        id: "idea",
+        stage: "product-strategist",
+        artifacts: ["docs/00-idea.md"],
+        nextNodeOnAccept: "business-analyst",
+      }),
+    )
     .addNode("business-analyst", makeRoleNode("business-analyst", "gate_prd"))
     .addNode(
       "gate_prd",
@@ -89,7 +107,9 @@ export function buildGraph() {
     .addNode("reviewer", makeTaskRoleNode("reviewer"))
     .addNode("merge_task", mergeTaskNode)
     .addNode("await_human", pauseNode)
-    .addEdge(START, "business-analyst")
+    .addConditionalEdges(START, routeStart, ["product-strategist", "business-analyst"])
+    .addConditionalEdges("product-strategist", route, DESTINATIONS)
+    .addConditionalEdges("discuss_idea", route, DESTINATIONS)
     .addConditionalEdges("business-analyst", route, DESTINATIONS)
     .addConditionalEdges("gate_prd", route, DESTINATIONS)
     .addConditionalEdges("designer", route, DESTINATIONS)

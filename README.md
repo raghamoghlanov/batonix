@@ -12,6 +12,8 @@ task files and tested, reviewed code.
 
 ```bash
 batonix run ./idea.md --name plant-reminder
+# or start from a rough idea and talk it through first:
+batonix run "a reminder to water my houseplants" --discuss --name plant-reminder
 ```
 
 > **Status: early alpha (0.1).** The whole pipeline from idea to merged code works, and so
@@ -132,6 +134,13 @@ npm install -g ./apps/cli --allow-scripts=better-sqlite3
    This creates a product repo in `~/batonix-workspace/plant-reminder` and starts the
    first role.
 
+   Not sure about the idea yet? Add `--discuss` (the idea may then also be plain text in
+   quotes). A Product Strategist challenges it, looks up competitors on the web and keeps a
+   draft in `docs/00-idea.md`; each turn it replies with proposals and questions. Answer at
+   the `You >` prompt, `/edit` the draft yourself, and `/accept` it when it is right: the
+   Business Analyst then starts from it. Outside a terminal use
+   `batonix reply plant-reminder -m "…"` and `batonix approve plant-reminder`.
+
 3. At each gate, read the document it produced and answer the prompt:
    `[a]pprove [e]dit [r]eject [q]uit`. If you quit, decide later:
 
@@ -152,8 +161,10 @@ npm install -g ./apps/cli --allow-scripts=better-sqlite3
 | Command | What it does |
 |---|---|
 | `batonix run <idea.md> [-n name] [-w dir]` | Create a product repo from an idea and run the pipeline |
+| `batonix run <idea> --discuss` | The same, but first talk the idea (a file or text) through with the Product Strategist |
+| `batonix reply [project] -m "…"` | Answer the Product Strategist in the idea discussion |
 | `batonix resume [project]` | Continue after a crash, rate limit, login or block |
-| `batonix approve [project]` | Approve the current gate |
+| `batonix approve [project]` | Approve the current gate, or accept the idea in the discussion |
 | `batonix reject [project] -m "…"` | Send the gate's result back for rework |
 | `batonix abort [project]` | Stop a blocked or paused pipeline |
 | `batonix status [project]` | Where the pipeline is now: stages, gates, tasks, usage |

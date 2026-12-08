@@ -4,6 +4,7 @@
  * adding the file and its id here.
  */
 export const ROLE_IDS = [
+  "product-strategist",
   "business-analyst",
   "designer",
   "data-analyst",

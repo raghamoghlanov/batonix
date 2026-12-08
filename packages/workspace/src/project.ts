@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -115,20 +116,58 @@ export function slugify(name: string): string {
   );
 }
 
+/** Where the idea lives in the product repo: the Business Analyst reads it. */
+export const IDEA_FILE = "docs/00-idea.md";
+
+/** The human's own words when the idea is discussed first (`batonix run --discuss`). */
+export const RAW_IDEA_FILE = "docs/00-idea-raw.md";
+
+/** The idea a project starts from, and the project name it suggests. */
+export interface IdeaSource {
+  text: string;
+  defaultName: string;
+}
+
+/**
+ * The `<idea>` of `batonix run`: a markdown file, or, when the idea is to be
+ * discussed first, also the idea itself as text.
+ */
+export function readIdea(arg: string, opts: { discuss?: boolean } = {}): IdeaSource {
+  const path = resolve(arg);
+
+  if (isFile(path)) {
+    return { text: readFileSync(path, "utf8"), defaultName: basename(path, extname(path)) };
+  }
+
+  if (!opts.discuss) throw new BatonixError("Fatal", `idea file not found: ${path}`);
+  if (!arg.trim()) throw new BatonixError("Fatal", "the idea is empty");
+
+  return { text: `${arg.trim()}\n`, defaultName: firstWords(arg, 5) };
+}
+
+function isFile(path: string): boolean {
+  return existsSync(path) && statSync(path).isFile();
+}
+
+function firstWords(text: string, count: number): string {
+  return text.trim().split(/\s+/).slice(0, count).join(" ");
+}
+
+/**
+ * Creates the product repo. With `discuss` the idea goes to RAW_IDEA_FILE and
+ * IDEA_FILE is left for the Product Strategist to write; the graph starts with
+ * the discussion while IDEA_FILE is missing.
+ */
 export function initProject(
-  ideaPath: string,
-  opts: { name?: string; workspace?: string },
+  idea: IdeaSource,
+  opts: { name?: string; workspace?: string; discuss?: boolean },
 ): Project {
-  const idea = resolve(ideaPath);
-
-  if (!existsSync(idea)) throw new BatonixError("Fatal", `idea file not found: ${idea}`);
-
-  const slug = slugify(opts.name ?? basename(idea, extname(idea)));
+  const slug = slugify(opts.name ?? idea.defaultName);
   const project = projectAt(join(workspaceDir(opts.workspace), slug));
 
   assertNoProjectYet(project);
   createFolders(project);
-  writeIdeaAndRules(project, idea);
+  writeIdeaAndRules(project, idea.text, opts.discuss ? RAW_IDEA_FILE : IDEA_FILE);
   copyArtifactTemplates(project);
 
   commitAll(project.dir, "batonix: idea and project rules", {
@@ -157,8 +196,8 @@ function createFolders(project: Project): void {
 }
 
 /** Layer 1: shared rules every agent reads automatically (CLAUDE.md links to AGENTS.md). */
-function writeIdeaAndRules(project: Project, idea: string): void {
-  writeFileSync(join(project.dir, "docs", "00-idea.md"), readFileSync(idea, "utf8"));
+function writeIdeaAndRules(project: Project, idea: string, ideaFile: string): void {
+  writeFileSync(join(project.dir, ideaFile), idea);
   copyFileSync(join(TEMPLATES_DIR, "AGENTS.md"), join(project.dir, "AGENTS.md"));
   symlinkSync("AGENTS.md", join(project.dir, "CLAUDE.md"));
   writeFileSync(join(project.dir, ".gitignore"), ".batonix/\nnode_modules/\n.DS_Store\n");

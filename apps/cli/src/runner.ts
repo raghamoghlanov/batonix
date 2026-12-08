@@ -6,6 +6,8 @@ import { bold, cyan, dim, green, progress, red, yellow } from "@batonix/core/pro
 import { assertRoleAgents } from "@batonix/orchestrator/agent-check";
 import { openGraph } from "@batonix/orchestrator/graph";
 import type {
+  DiscussionAnswer,
+  DiscussionPayload,
   GateAnswer,
   GatePayload,
   InterruptPayload,
@@ -17,7 +19,7 @@ import type { Project } from "@batonix/workspace/project";
 import { readUsage } from "@batonix/workspace/usage";
 import { Command } from "@langchain/langgraph";
 
-type ResumeValue = GateAnswer | PauseAnswer;
+type ResumeValue = GateAnswer | DiscussionAnswer | PauseAnswer;
 
 /** Initial state, a Command answering an interrupt, or null to continue from the checkpoint. */
 export type GraphInput = Parameters<ReturnType<typeof openGraph>["graph"]["invoke"]>[0];
@@ -101,6 +103,7 @@ export async function handleInterrupt(
   opts: { autoContinue: boolean },
 ): Promise<ResumeValue | undefined> {
   if (payload.kind === "gate") return askGate(project, payload);
+  if (payload.kind === "discussion") return askDiscussion(project, payload);
   if (payload.kind === "blocked") return askBlocked(project, payload, opts.autoContinue);
 
   return askToWait(project, payload, opts.autoContinue);
@@ -152,14 +155,78 @@ async function promptGateDecision(
 function openInEditor(files: string[]): void {
   const editor = process.env.VISUAL ?? process.env.EDITOR ?? "vi";
 
-  spawnSync(editor, files, { stdio: "inherit", shell: true });
-  console.log(dim('   Your edits will be committed as "customer edits" on approval.'));
+  // One command line through the shell, since $EDITOR may carry flags ("code --wait");
+  // the paths are quoted here because Node does not escape arguments under `shell`.
+  spawnSync(`${editor} ${files.map(shellQuote).join(" ")}`, { stdio: "inherit", shell: true });
+  console.log(dim('   Your edits will be committed as "customer edits" when you answer.'));
+}
+
+function shellQuote(arg: string): string {
+  return `'${arg.replaceAll("'", `'\\''`)}'`;
 }
 
 function quitAtGate(project: Project): undefined {
   console.log(dim(`   Paused. To continue: batonix resume ${project.slug}`));
 
   return undefined;
+}
+
+// --- Discussion ---------------------------------------------------------------
+
+/** Like a gate, never answered for the human: `batonix resume` asks too. */
+async function askDiscussion(
+  project: Project,
+  discussion: DiscussionPayload,
+): Promise<DiscussionAnswer | undefined> {
+  const files = discussion.artifacts.map((artifact) => join(project.dir, artifact));
+
+  printDiscussion(discussion, files);
+
+  if (!process.stdin.isTTY) return printDiscussionCommands(project);
+
+  return withTerminal((rl) => promptDiscussionAnswer(rl, project, files));
+}
+
+function printDiscussion(discussion: DiscussionPayload, files: string[]): void {
+  console.log(`\n${cyan("💬")} ${bold(discussion.stage)}`);
+  console.log(indent(discussion.message));
+  console.log(dim(`\n   Draft: ${files.join(", ")}`));
+}
+
+function indent(text: string): string {
+  return text
+    .trim()
+    .split("\n")
+    .map((line) => `   ${line}`)
+    .join("\n");
+}
+
+function printDiscussionCommands(project: Project): undefined {
+  console.log(dim(`   Answer: batonix reply ${project.slug} -m "your answer"`));
+  console.log(dim(`   Accept: batonix approve ${project.slug}`));
+
+  return undefined;
+}
+
+async function promptDiscussionAnswer(
+  rl: Interface,
+  project: Project,
+  files: string[],
+): Promise<DiscussionAnswer | undefined> {
+  console.log(dim("   Type your answer, or /accept the draft, /edit it, /quit"));
+
+  while (true) {
+    const answer = (await rl.question(`${bold("You")} > `)).trim();
+    const command = answer.toLowerCase();
+
+    if (command === "/accept") return { action: "accept" };
+    if (command === "/quit") return quitAtGate(project);
+    if (command === "/edit") openInEditor(files);
+    if (!answer || command === "/edit") continue;
+    if (!answer.startsWith("/")) return { action: "reply", message: answer };
+
+    console.log(dim("   Commands: /accept, /edit, /quit"));
+  }
 }
 
 // --- Pause: rate limit or login -----------------------------------------------

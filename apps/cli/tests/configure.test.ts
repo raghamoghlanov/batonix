@@ -97,7 +97,7 @@ describe("batonix configure", () => {
     const prompter = scriptedPrompter([
       "~/ws",
       ...["claude", "opus", "high"],
-      ...["the default", "the default", "the default", "the default", "the default"],
+      ...Array(6).fill("the default"), // product-strategist … tech-lead
       ...["its own", "antigravity", "gemini-4-neon", "low"], // qa
       "the default", // developer
       ...["its own", "claude", "other", "claude-opus-5-5", "the CLI's default"], // reviewer
@@ -111,6 +111,7 @@ describe("batonix configure", () => {
       workspace: "~/ws",
       defaults: { agent: "claude/opus", effort: "high" },
       roles: {
+        "product-strategist": { agent: null },
         "business-analyst": { agent: null },
         architect: { agent: null },
         "tech-lead": { agent: null },
@@ -132,7 +133,7 @@ describe("batonix configure", () => {
     const prompter = scriptedPrompter([
       "~/batonix-workspace",
       ...["claude", "haiku"],
-      ...Array(8).fill("the default"),
+      ...Array(9).fill("the default"),
       ["prd", "arch"],
       "Quit without saving",
     ]);
@@ -146,7 +147,7 @@ describe("batonix configure", () => {
     const prompter = scriptedPrompter([
       "~/ws",
       ...["claude", "opus", "high"],
-      ...Array(8).fill("the default"),
+      ...Array(9).fill("the default"),
       ["prd", "arch"],
       ...["Change a part", "default agent", "claude", "opus", "low"],
       "Save",
@@ -163,7 +164,7 @@ describe("batonix configure", () => {
     const prompter = scriptedPrompter([
       "~/ws",
       ...["claude", "opus", "the CLI's default"],
-      ...Array(8).fill("the default"),
+      ...Array(9).fill("the default"),
       ["prd"],
       "Quit",
     ]);
@@ -186,7 +187,7 @@ describe("batonix configure", () => {
     ["in the middle", ["~/ws", "claude", CANCEL]],
     [
       "at the final menu",
-      ["~/ws", "claude", "opus", "high", ...Array(8).fill("the default"), ["prd"], CANCEL],
+      ["~/ws", "claude", "opus", "high", ...Array(9).fill("the default"), ["prd"], CANCEL],
     ],
   ])("leaves the file alone when cancelled %s", async (_when, answers) => {
     expect(await configure(scriptedPrompter(answers as Answer[]))).toBe("cancelled");

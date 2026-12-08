@@ -119,7 +119,7 @@ The code must be easy to read top to bottom by a human.
 - The orchestrator talks to agent CLIs only through `AgentAdapter`
   (`packages/core/src/agent.ts`). Provider-specific code stays in
   `packages/adapters/src/<id>/<id>.ts`.
-- Nodes never call `interrupt()` except the gate and pause nodes; a role node returns
+- Nodes never call `interrupt()` except the gate, discussion and pause nodes; a role node returns
   `pause` and the router sends the graph to `await_human`.
 
 ## Documentation

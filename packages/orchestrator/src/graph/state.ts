@@ -30,13 +30,26 @@ export interface GatePayload {
   artifacts: string[];
 }
 
+/** The Product Strategist replied: the human answers it or accepts the draft. */
+export interface DiscussionPayload {
+  kind: "discussion";
+  discussion: string;
+  stage: RoleId;
+  /** The draft the agent keeps up to date. */
+  artifacts: string[];
+  /** The agent's last reply: its proposals and questions. */
+  message: string;
+}
+
 /** What `interrupt()` hands to the CLI. */
-export type InterruptPayload = GatePayload | PauseInfo;
+export type InterruptPayload = GatePayload | DiscussionPayload | PauseInfo;
 
 export interface GateAnswer {
   decision: "approve" | "reject";
   comment?: string;
 }
+
+export type DiscussionAnswer = { action: "reply"; message: string } | { action: "accept" };
 
 export interface PauseAnswer {
   action: "continue" | "retry" | "abort";
@@ -71,6 +84,8 @@ export const BatonixState = Annotation.Root({
   feedback: Annotation<Record<string, string>>({ reducer: merge, default: () => ({}) }),
   /** Tasks merged into the base branch. */
   tasks: Annotation<Record<string, "done">>({ reducer: merge, default: () => ({}) }),
+  /** The last reply of an agent the human is discussing with (the Product Strategist). */
+  discussionMessage: Annotation<string>({ reducer: (_a, b) => b, default: () => "" }),
   currentTask: Annotation<CurrentTask | null>({ reducer: (_a, b) => b, default: () => null }),
   pause: Annotation<PauseInfo | null>({ reducer: (_a, b) => b, default: () => null }),
   /** Where to go after the current node; set by the node itself. */

@@ -36,6 +36,7 @@ interface Call {
 }
 
 const DOCUMENTS: Record<string, { output: string; template: string }> = {
+  "Product Strategist": { output: "docs/00-idea.md", template: "idea.md" },
   "Business Analyst": { output: "docs/01-prd.md", template: "prd.md" },
   Designer: { output: "docs/02-ux-spec.md", template: "ux-spec.md" },
   "Data Analyst": { output: "docs/03-data-model.md", template: "data-model.md" },
@@ -46,6 +47,11 @@ const TASK_ROLES: Record<string, (id: string) => void> = {
   "QA Engineer": writeFailingTest,
   Developer: implement,
   Reviewer: writeReview,
+};
+
+/** The final reply of a role that talks to the human; every other role replies "done". */
+const REPLIES: Record<string, string> = {
+  "Product Strategist": "Drafted the idea.\n1. Who is it for? Default: anyone who greets people.",
 };
 
 /** Every run costs the same, so tests can count: 0.25 API-dollars and 100 output tokens. */
@@ -87,7 +93,7 @@ function succeed(call: Call): void {
     type: "result",
     subtype: "success",
     is_error: false,
-    result: "done",
+    result: REPLIES[call.role] ?? "done",
     session_id: call.sessionId,
     num_turns: 3,
     duration_ms: 1000,

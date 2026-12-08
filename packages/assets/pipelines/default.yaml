@@ -21,6 +21,7 @@ defaults:
 
 # Per role: its own agent, and limits that replace those of roles/<id>.md.
 roles:
+  product-strategist: { agent: claude/opus } # only with `batonix run --discuss`
   business-analyst: { agent: claude/opus }
   architect: { agent: claude/opus }
   tech-lead: { agent: claude/opus }

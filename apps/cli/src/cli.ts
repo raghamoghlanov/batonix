@@ -12,13 +12,19 @@ import {
   describeAgent,
   type RoleAgentCheck,
 } from "@batonix/orchestrator/agent-check";
-import type { CurrentTask, InterruptPayload, StageStatus } from "@batonix/orchestrator/state";
+import type {
+  CurrentTask,
+  DiscussionAnswer,
+  InterruptPayload,
+  StageStatus,
+} from "@batonix/orchestrator/state";
 import { costReport, projectSummary } from "@batonix/orchestrator/usage-report";
 import { Journal, type JournalEntry, stageLogFile } from "@batonix/workspace/journal";
 import {
   initProject,
   listProjects,
   type Project,
+  readIdea,
   resolveProject,
 } from "@batonix/workspace/project";
 import { readUsage, usageFile } from "@batonix/workspace/usage";
@@ -40,8 +46,12 @@ const cli = new Cli()
 cli
   .command("run")
   .description("create a product repo from an idea and run the pipeline")
-  .argument("<idea>", "markdown file with the idea")
-  .option("-n, --name <name>", "project name (latin letters); defaults to the idea file name")
+  .argument("<idea>", "markdown file with the idea, or with --discuss also the idea as text")
+  .option(
+    "-n, --name <name>",
+    "project name (latin letters); defaults to the idea file name or the first words of the idea",
+  )
+  .option("-d, --discuss", "talk the idea through with the Product Strategist before the PRD")
   // Not workspaceDir() here: reading the pipeline yaml while the commands are being
   // defined would crash on an invalid file before its error could be reported.
   .option(
@@ -58,9 +68,18 @@ cli
 
 cli
   .command("approve")
-  .description("approve the current gate")
+  .description("approve the current gate, or accept the idea in a discussion")
   .argument("[project]", "project path or name")
-  .action((arg?: string) => decideGate(arg, "approve"));
+  .action(approve);
+
+cli
+  .command("reply")
+  .description("answer the Product Strategist in the idea discussion")
+  .argument("[project]", "project path or name")
+  .requiredOption("-m, --message <answer>", "your answer")
+  .action((arg: string | undefined, opts: { message: string }) =>
+    answerDiscussion(arg, { action: "reply", message: opts.message }),
+  );
 
 cli
   .command("reject")
@@ -130,11 +149,14 @@ try {
 
 // --- run, resume, approve / reject, abort -------------------------------------
 
-async function runIdea(idea: string, opts: { name?: string; workspace?: string }) {
+async function runIdea(
+  idea: string,
+  opts: { name?: string; workspace?: string; discuss?: boolean },
+) {
   // Before the product repo exists, so a wrong pipeline leaves nothing behind.
   await assertRoleAgents();
 
-  const project = initProject(idea, opts);
+  const project = initProject(readIdea(idea, opts), opts);
 
   console.log(`${bold("▶")} ${project.slug}  ${dim(project.dir)}`);
   await drive(project, { projectDir: project.dir });
@@ -161,6 +183,27 @@ async function answerInterrupt(project: Project, interrupt: InterruptPayload) {
   if (answer) await drive(project, new Command({ resume: answer }));
 }
 
+/** At a gate: approve it. In the idea discussion: accept the draft. */
+async function approve(arg?: string) {
+  const project = resolveProject(arg);
+  const { interrupt } = await inspect(project);
+
+  if (interrupt?.kind === "discussion") return answerDiscussion(arg, { action: "accept" });
+
+  return decideGate(arg, "approve");
+}
+
+async function answerDiscussion(arg: string | undefined, answer: DiscussionAnswer) {
+  const project = resolveProject(arg);
+  const { interrupt } = await inspect(project);
+
+  if (interrupt?.kind !== "discussion") {
+    throw new BatonixError("Fatal", "no discussion is waiting for an answer (see batonix status)");
+  }
+
+  await drive(project, new Command({ resume: answer }));
+}
+
 async function decideGate(
   arg: string | undefined,
   decision: "approve" | "reject",
@@ -180,8 +223,11 @@ async function abortPipeline(arg?: string) {
   const project = resolveProject(arg);
   const { interrupt } = await inspect(project);
 
-  if (!interrupt || interrupt.kind === "gate") {
-    throw new BatonixError("Fatal", "abort only works for a pause/block. At a gate use reject.");
+  if (!interrupt || interrupt.kind === "gate" || interrupt.kind === "discussion") {
+    throw new BatonixError(
+      "Fatal",
+      "abort only works for a pause/block. At a gate use reject; in a discussion, reply.",
+    );
   }
 
   await drive(project, new Command({ resume: { action: "abort" } }));
@@ -266,6 +312,8 @@ function whereStoppedLine(
 ): string | undefined {
   if (interrupt?.kind === "gate")
     return `${yellow("⏸")} Waiting for: decision on gate ${interrupt.gate}`;
+  if (interrupt?.kind === "discussion")
+    return `${yellow("⏸")} Waiting for: your answer in the ${interrupt.discussion} discussion → batonix resume`;
   if (interrupt) return `${yellow("⏸")} Waiting for: ${interrupt.kind} — ${interrupt.message}`;
   if (nextNodes.length > 0)
     return `${yellow("⏸")} Stopped before: ${nextNodes.join(", ")} → batonix resume`;

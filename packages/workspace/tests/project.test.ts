@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { projectAt, projectFolders, removeProject } from "../src/project.ts";
+import { projectAt, projectFolders, readIdea, removeProject } from "../src/project.ts";
 
 function workspaceWith(...folders: string[]): string {
   const workspace = mkdtempSync(join(tmpdir(), "batonix-remove-"));
@@ -44,5 +44,31 @@ describe("removeProject", () => {
       /not a Batonix project/,
     );
     expect(existsSync(join(workspace, "notes"))).toBe(true);
+  });
+});
+
+describe("readIdea", () => {
+  it("reads a file and names the project after it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "batonix-idea-"));
+    const file = join(dir, "plant-reminder.md");
+
+    writeFileSync(file, "# Idea: plants\n");
+
+    expect(readIdea(file)).toEqual({ text: "# Idea: plants\n", defaultName: "plant-reminder" });
+    expect(readIdea(file, { discuss: true }).defaultName).toBe("plant-reminder");
+  });
+
+  it("takes text as the idea itself only for a discussion", () => {
+    const text = "  A habit tracker for remote teams that nudges in chat  ";
+
+    expect(readIdea(text, { discuss: true })).toEqual({
+      text: "A habit tracker for remote teams that nudges in chat\n",
+      defaultName: "A habit tracker for remote",
+    });
+    expect(() => readIdea(text)).toThrow(/idea file not found/);
+  });
+
+  it("refuses an empty idea", () => {
+    expect(() => readIdea("   ", { discuss: true })).toThrow(/idea is empty/);
   });
 });
