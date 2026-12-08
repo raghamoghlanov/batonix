@@ -157,7 +157,7 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/orchestrator/src/artifacts/tasks.ts` | Parses and validates the Tech Lead's task files (`docs/tasks/T-NNN.md`): frontmatter, template, dependencies. |
 | `packages/orchestrator/src/artifacts/review.ts` | Reads the reviewer's report: the verdict in its frontmatter and the blocking findings. |
 | `packages/orchestrator/src/artifacts/frontmatter.ts` | Splits a markdown file into its `---` YAML frontmatter and body. Used by `roles.ts` and `tasks.ts`. |
-| `packages/orchestrator/src/budget.ts` | The subscription budget: which limit window is used past its threshold. |
+| `packages/orchestrator/src/budget.ts` | The subscription budget: which limit window is used past its threshold (`budgetBreach`, for a project `projectBudgetBreach`), and `budgetMessage`. Used by the stage runner and, before the idea discussion asks, by the runner. |
 | `packages/orchestrator/src/usage-report.ts` | How usage is shown: the `Σ` line and the tables of `batonix cost`. |
 | `packages/adapters/src/cli-adapter.ts` | `CliAdapter`, the base class of every adapter that runs an agent CLI headless: the shared `run()` and `readLog()`, the `AgentStream` interface each CLI implements, `classifyCliFailure`, and the effort helpers (`effortArgs`, `parseEffortLevels`, `readEffortLevels`). |
 | `packages/adapters/src/claude/claude.ts` | The Claude Code implementation: command line, the model aliases offered by `modelOptions`, `ClaudeStream`, error patterns. |
@@ -243,6 +243,8 @@ graph TD
   runnerts --> git[workspace/git.ts]
   runnerts --> usage[workspace/usage.ts]
   runnerts --> budget[orchestrator/budget.ts]
+  runner --> budget
+  budget --> usage
   runnerts --> report[orchestrator/usage-report.ts]
   report --> usage
   cli --> report
@@ -948,9 +950,13 @@ while (next !== undefined) {
 - **Gate** in a terminal: `[a]pprove [e]dit [r]eject [q]uit`. `e` opens the document in
   `$VISUAL` / `$EDITOR` / `vi`. When stdin is not a terminal (script, CI) it prints the
   `batonix approve` / `batonix reject` commands and exits.
-- **Discussion** (`askDiscussion`): prints the agent's reply and the draft path; in a
-  terminal a `You >` prompt where text is the answer, `/accept` accepts the draft, `/edit`
-  opens it in the editor and `/quit` leaves the graph waiting. Without a terminal it prints
+- **Discussion** (`askDiscussion`): prints the agent's reply and the draft path. When the
+  project is over its budget (`projectBudgetBreach`) it prints the budget, when it resets
+  and which setting to raise, and exits without asking: the agent could not read an answer
+  before the reset. Otherwise, in a terminal, a `You >` prompt where text is the answer,
+  `/accept` accepts the draft, `/edit` opens it in the editor and `/quit` leaves the graph
+  waiting; an empty line or an unknown command shows the commands again, and an answer is
+  acknowledged at once (`acknowledge`), before the graph goes on. Without a terminal it prints
   the `batonix reply` / `batonix approve` commands and exits. Never answered automatically,
   not even under `batonix resume`.
 - **Pause** `rate_limit` / `auth` (`askToWait`): under `batonix resume`
@@ -1500,7 +1506,8 @@ end-to-end tests replace the agent CLI:
   (the first review asks for changes), `developer-incomplete` (the first feature is not
   implemented, so its test fails), `architect-rate-limit` (the Architect hits a limit),
   `designer-credits` (the Designer fails with "Credit balance is too low"),
-  `business-analyst-over-budget` (the BA reports the 5-hour window 95% used),
+  `business-analyst-over-budget` / `product-strategist-over-budget` (that role reports the
+  5-hour window 95% used),
   `tech-lead-too-many-tasks` (the Tech Lead writes a third task; its retry removes it).
 - Every successful run reports the same usage (0.25 API-$, 3 turns, 100 output tokens) and
   limit windows (Claude 5h 10%, Claude 7d 20%), so tests can count.
@@ -1528,6 +1535,7 @@ standing in for the CLI.
 | `designer-credits` | missing usage credits pause the graph with a hint instead of a reset time |
 | usage ledger | every agent run is one line in `usage.jsonl`, in stage order, with the right totals |
 | `business-analyst-over-budget` | the next stage does not start: a `rate_limit` pause that names the budget |
+| `product-strategist-over-budget` | over the budget the idea discussion prints the budget and takes no answer |
 | pipeline brief | the `brief` of the pipeline is in the prompt of every new session |
 | `tech-lead-too-many-tasks` | more tasks than `max_tasks` send the Tech Lead back (same session, quality prompt) |
 
@@ -1620,10 +1628,12 @@ The names are matched as strings: the adapters produce them, `budget` lists them
 Tests keep the three in step: every window `parseQuota` builds has a threshold in the
 default budget, and every window there has a label.
 
-`pauseIfOverBudget` runs at the start of every stage. It takes the last windows from the
-ledger (`latestLimits`) and asks `budgetBreach()` for the first window past its threshold
-that has not reset yet. If there is one, the stage pauses as `rate_limit` with that
-window's reset time, so the runner says "Wait until …" and `batonix resume` continues. A
+`pauseIfOverBudget` runs at the start of every stage. `projectBudgetBreach()` takes the
+last windows from the ledger (`latestLimits`) and asks `budgetBreach()` for the first window
+past its threshold that has not reset yet. If there is one, the stage pauses as
+`rate_limit` with that window's reset time (`budgetMessage`), so the runner says "Wait
+until …" and `batonix resume` continues. The idea discussion asks the same before it takes
+an answer (section 6), so a human never types an answer that would only wait. A
 window that already reset, or never said when it resets, never holds the pipeline. The
 windows are the subscription's, shared with everything else you run on it, but the ledger
 only knows what this project's agents last saw. `1` turns a threshold off.

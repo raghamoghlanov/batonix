@@ -12,7 +12,8 @@
  * counters. FAKE_CLAUDE_SCENARIO: comma-separated misbehaviours, each happening
  * once: review-changes, developer-incomplete, architect-rate-limit,
  * designer-credits (fails as when usage credits run out),
- * business-analyst-over-budget (reports the 5-hour window 95% used),
+ * business-analyst-over-budget and product-strategist-over-budget (report the 5-hour
+ * window 95% used),
  * tech-lead-too-many-tasks (writes three tasks, one more than the e2e pipeline allows).
  */
 import {

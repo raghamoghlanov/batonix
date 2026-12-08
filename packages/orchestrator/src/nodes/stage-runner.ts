@@ -9,8 +9,8 @@ import type { RoleId } from "@batonix/core/role-ids";
 import { commitAll, headSha, resetTo, roleAuthor } from "@batonix/workspace/git";
 import { Journal, type JournalEntry, stageLogFile } from "@batonix/workspace/journal";
 import { type Project, projectAt } from "@batonix/workspace/project";
-import { appendUsage, latestLimits, readUsage } from "@batonix/workspace/usage";
-import { budgetBreach, percent, windowLabel } from "../budget.ts";
+import { appendUsage, readUsage } from "@batonix/workspace/usage";
+import { budgetMessage, projectBudgetBreach } from "../budget.ts";
 import type { BatonixStateT, BatonixUpdate, PauseInfo } from "../graph/state.ts";
 import {
   discussionPrompt,
@@ -390,16 +390,13 @@ function pauseForRateLimit(stage: Stage, error: BatonixError): BatonixUpdate {
  * `batonix resume` after the reset just continues.
  */
 function pauseIfOverBudget(stage: Stage): BatonixUpdate | undefined {
-  const limits = latestLimits(readUsage(stage.project));
-  const breach = budgetBreach(limits, loadPipelineConfig().budget);
+  const breach = projectBudgetBreach(stage.project);
 
   if (!breach) return undefined;
 
-  const window = windowLabel(breach.window);
-
   return pauseStage(stage, {
     kind: "rate_limit",
-    message: `budget: the ${window} limit is ${percent(breach.utilization)} used (threshold ${percent(breach.threshold)}), resets at ${formatResetTime(breach.resetsAt)}`,
+    message: budgetMessage(breach),
     resetsAt: breach.resetsAt,
   });
 }

@@ -8,6 +8,7 @@
   "exports": {
     "./graph": "./src/graph/graph.ts",
     "./agent-check": "./src/roles/agent-check.ts",
+    "./budget": "./src/budget.ts",
     "./state": "./src/graph/state.ts",
     "./usage-report": "./src/usage-report.ts"
   },

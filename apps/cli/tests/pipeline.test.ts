@@ -149,6 +149,25 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
     expect(readFileSync(join(project.dir, "docs/00-idea-raw.md"), "utf8")).toContain("Greeter");
   });
 
+  it("takes no answer in the discussion while the budget is used up", async () => {
+    process.env.FAKE_CLAUDE_SCENARIO = "product-strategist-over-budget";
+
+    const project = newProject("discuss-budget", { discuss: true });
+
+    await drive(project, { projectDir: project.dir });
+
+    const printed = vi
+      .mocked(console.log)
+      .mock.calls.map((args) => args.join(" "))
+      .join("\n");
+
+    expect((await stateOf(project)).interrupt).toMatchObject({ kind: "discussion" });
+    expect(printed).toContain("budget: the Claude 5h limit is 95%");
+    expect(printed).toContain("the discussion waits");
+    expect(printed).toContain("raise budget.claude_five_hour");
+    expect(printed).not.toContain("batonix reply");
+  });
+
   it("runs each role on its model and effort from the pipeline", async () => {
     const project = newProject("efforts");
 

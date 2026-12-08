@@ -1,4 +1,8 @@
 import type { LimitWindow } from "@batonix/core/agent";
+import { loadPipelineConfig } from "@batonix/core/config";
+import { formatResetTime } from "@batonix/core/errors";
+import type { Project } from "@batonix/workspace/project";
+import { latestLimits, readUsage } from "@batonix/workspace/usage";
 
 /** A limit window used past its threshold, and when it resets. */
 export interface BudgetBreach {
@@ -29,6 +33,22 @@ export function budgetBreach(
   }
 
   return undefined;
+}
+
+/**
+ * The project's budget from the pipeline: the last limit windows its usage
+ * ledger saw against the `budget` thresholds. While it returns a breach no new
+ * stage starts, and the idea discussion takes no answer.
+ */
+export function projectBudgetBreach(project: Project): BudgetBreach | undefined {
+  return budgetBreach(latestLimits(readUsage(project)), loadPipelineConfig().budget);
+}
+
+/** "budget: the Claude 7d limit is 80% used (threshold 80%), resets at Sat 12 Dec 08:00" */
+export function budgetMessage(breach: BudgetBreach): string {
+  const used = `${percent(breach.utilization)} used (threshold ${percent(breach.threshold)})`;
+
+  return `budget: the ${windowLabel(breach.window)} limit is ${used}, resets at ${formatResetTime(breach.resetsAt)}`;
 }
 
 const WINDOW_LABELS: Record<string, string> = {

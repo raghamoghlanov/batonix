@@ -4,6 +4,11 @@ import { createInterface, type Interface } from "node:readline/promises";
 import { BatonixError, formatResetTime } from "@batonix/core/errors";
 import { bold, cyan, dim, green, progress, red, yellow } from "@batonix/core/progress";
 import { assertRoleAgents } from "@batonix/orchestrator/agent-check";
+import {
+  type BudgetBreach,
+  budgetMessage,
+  projectBudgetBreach,
+} from "@batonix/orchestrator/budget";
 import { openGraph } from "@batonix/orchestrator/graph";
 import type {
   DiscussionAnswer,
@@ -173,7 +178,13 @@ function quitAtGate(project: Project): undefined {
 
 // --- Discussion ---------------------------------------------------------------
 
-/** Like a gate, never answered for the human: `batonix resume` asks too. */
+const DISCUSSION_HINT = "Type your answer, or /accept the draft, /edit it, /quit";
+
+/**
+ * Like a gate, never answered for the human: `batonix resume` asks too. Over
+ * the budget it takes no answer, since the agent could not read it before the
+ * limit resets.
+ */
 async function askDiscussion(
   project: Project,
   discussion: DiscussionPayload,
@@ -182,9 +193,12 @@ async function askDiscussion(
 
   printDiscussion(discussion, files);
 
+  const breach = projectBudgetBreach(project);
+
+  if (breach) return printDiscussionOverBudget(project, breach);
   if (!process.stdin.isTTY) return printDiscussionCommands(project);
 
-  return withTerminal((rl) => promptDiscussionAnswer(rl, project, files));
+  return withTerminal((rl) => promptDiscussionAnswer(rl, project, discussion.stage, files));
 }
 
 function printDiscussion(discussion: DiscussionPayload, files: string[]): void {
@@ -201,6 +215,19 @@ function indent(text: string): string {
     .join("\n");
 }
 
+function printDiscussionOverBudget(project: Project, breach: BudgetBreach): undefined {
+  console.log(`\n${yellow("⏸")} ${budgetMessage(breach)}`);
+  console.log(dim("   An answer could not reach the agent before then, so the discussion waits."));
+  console.log(
+    dim(
+      `   Wait until ${formatResetTime(breach.resetsAt)}, or raise budget.${breach.window} (batonix doctor lists the settings files).`,
+    ),
+  );
+  console.log(dim(`   Then: batonix resume ${project.slug}`));
+
+  return undefined;
+}
+
 function printDiscussionCommands(project: Project): undefined {
   console.log(dim(`   Answer: batonix reply ${project.slug} -m "your answer"`));
   console.log(dim(`   Accept: batonix approve ${project.slug}`));
@@ -211,22 +238,42 @@ function printDiscussionCommands(project: Project): undefined {
 async function promptDiscussionAnswer(
   rl: Interface,
   project: Project,
+  stage: string,
   files: string[],
 ): Promise<DiscussionAnswer | undefined> {
-  console.log(dim("   Type your answer, or /accept the draft, /edit it, /quit"));
+  console.log(dim(`   ${DISCUSSION_HINT}`));
 
   while (true) {
-    const answer = (await rl.question(`${bold("You")} > `)).trim();
-    const command = answer.toLowerCase();
+    const input = (await rl.question(`${bold("You")} > `)).trim();
+    const command = input.toLowerCase();
 
-    if (command === "/accept") return { action: "accept" };
     if (command === "/quit") return quitAtGate(project);
-    if (command === "/edit") openInEditor(files);
-    if (!answer || command === "/edit") continue;
-    if (!answer.startsWith("/")) return { action: "reply", message: answer };
+    if (command === "/accept") return acknowledge({ action: "accept" }, stage);
 
-    console.log(dim("   Commands: /accept, /edit, /quit"));
+    if (command === "/edit") {
+      openInEditor(files);
+      continue;
+    }
+
+    if (!input || input.startsWith("/")) {
+      console.log(dim(`   ${DISCUSSION_HINT}`));
+      continue;
+    }
+
+    return acknowledge({ action: "reply", message: input }, stage);
   }
+}
+
+/** Says at once that the answer went through: the next line may take a while. */
+function acknowledge(answer: DiscussionAnswer, stage: string): DiscussionAnswer {
+  const note =
+    answer.action === "accept"
+      ? "Draft accepted: the pipeline goes on from it."
+      : `Sent: ${stage} is reading your answer and updating the draft.`;
+
+  console.log(`   ${green("✔")} ${dim(note)}`);
+
+  return answer;
 }
 
 // --- Pause: rate limit or login -----------------------------------------------
