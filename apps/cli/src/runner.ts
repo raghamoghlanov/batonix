@@ -21,7 +21,7 @@ import type {
 } from "@batonix/orchestrator/state";
 import { projectSummary } from "@batonix/orchestrator/usage-report";
 import type { Project } from "@batonix/workspace/project";
-import { readUsage } from "@batonix/workspace/usage";
+import { appendLimitReset, readUsage } from "@batonix/workspace/usage";
 import { Command } from "@langchain/langgraph";
 
 type ResumeValue = GateAnswer | DiscussionAnswer | PauseAnswer;
@@ -223,6 +223,7 @@ function printDiscussionOverBudget(project: Project, breach: BudgetBreach): unde
       `   Wait until ${formatResetTime(breach.resetsAt)}, or raise budget.${breach.window} (batonix doctor lists the settings files).`,
     ),
   );
+  console.log(dim(`   ${RESET_EARLY}`));
   console.log(dim(`   Then: batonix resume ${project.slug}`));
 
   return undefined;
@@ -276,6 +277,42 @@ function acknowledge(answer: DiscussionAnswer, stage: string): DiscussionAnswer 
   return answer;
 }
 
+// --- Limit reset --------------------------------------------------------------
+
+/**
+ * Before `batonix resume` answers a pause. The budget trusts the windows the
+ * last run saw until their reset time, so a limit the human reset early would
+ * keep the pipeline waiting: ask, and record a yes in the usage ledger. Asks
+ * once per window; only in a terminal.
+ */
+export async function askAboutLimitResets(project: Project): Promise<void> {
+  if (!process.stdin.isTTY) return;
+
+  const asked = new Set<string>();
+  let breach = projectBudgetBreach(project);
+
+  while (breach && !asked.has(breach.window)) {
+    asked.add(breach.window);
+
+    if (!(await wasLimitReset(breach))) return;
+
+    appendLimitReset(project, breach.window);
+    breach = projectBudgetBreach(project);
+  }
+}
+
+const RESET_EARLY = "Reset the limit already? batonix resume asks about it.";
+
+async function wasLimitReset(breach: BudgetBreach): Promise<boolean> {
+  console.log(`\n${yellow("⏸")} ${budgetMessage(breach)} (as the last agent run saw it)`);
+
+  const key = await withTerminal((rl) =>
+    askKey(rl, "   Have you reset this limit since? [y/N] > "),
+  );
+
+  return key === "y" || key === "yes";
+}
+
 // --- Pause: rate limit or login -----------------------------------------------
 
 /** `batonix resume` means the human dealt with it; otherwise say what to do and exit. */
@@ -295,7 +332,7 @@ function askToWait(
 
 function whatToDoBeforeResume(pause: PauseInfo): string {
   if (pause.kind === "rate_limit")
-    return pause.hint ?? `Wait until ${formatResetTime(pause.resetsAt)}.`;
+    return pause.hint ?? `Wait until ${formatResetTime(pause.resetsAt)}. ${RESET_EARLY}`;
 
   return pause.hint ?? "Log in again.";
 }

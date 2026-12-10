@@ -33,7 +33,7 @@ process.env.BATONIX_CLAUDE_BIN = FAKE_CLAUDE_BIN;
 
 const { drive, inspect } = await import("../src/runner.ts");
 const { initProject, readIdea } = await import("@batonix/workspace/project");
-const { readUsage, totalUsage } = await import("@batonix/workspace/usage");
+const { appendLimitReset, readUsage, totalUsage } = await import("@batonix/workspace/usage");
 
 interface FakeCall {
   role: string;
@@ -250,6 +250,24 @@ describe("the whole pipeline with a fake agent", { timeout: 60_000 }, () => {
       "budget: the Claude 5h limit is 95%",
     );
     expect(callsOf("Designer")).toHaveLength(0);
+  });
+
+  it("goes on after a budget pause once the human says the limit was reset", async () => {
+    process.env.FAKE_CLAUDE_SCENARIO = "business-analyst-over-budget";
+
+    const project = newProject("budget-reset");
+
+    await drive(project, { projectDir: project.dir });
+    await drive(project, new Command({ resume: { action: "continue" } }));
+
+    expect((await stateOf(project)).interrupt).toMatchObject({ kind: "rate_limit" });
+    expect(callsOf("Designer")).toHaveLength(0);
+
+    appendLimitReset(project, "claude_five_hour");
+    await drive(project, new Command({ resume: { action: "continue" } }));
+
+    expect((await stateOf(project)).next).toEqual([]);
+    expect(callsOf("Designer")).toHaveLength(1);
   });
 
   it("sends the task back to the same developer session when the reviewer asks for changes", async () => {

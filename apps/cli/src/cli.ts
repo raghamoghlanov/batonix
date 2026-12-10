@@ -32,7 +32,7 @@ import { Command } from "@langchain/langgraph";
 import { Command as Cli } from "commander";
 import { configure } from "./configure.ts";
 import { removeCommand } from "./remove.ts";
-import { drive, handleInterrupt, inspect } from "./runner.ts";
+import { askAboutLimitResets, drive, handleInterrupt, inspect } from "./runner.ts";
 import { BATONIX_VERSION } from "./version.ts";
 
 // --- Commands -----------------------------------------------------------------
@@ -178,6 +178,10 @@ async function resumeProject(arg?: string) {
 }
 
 async function answerInterrupt(project: Project, interrupt: InterruptPayload) {
+  if (interrupt.kind === "rate_limit" || interrupt.kind === "discussion") {
+    await askAboutLimitResets(project);
+  }
+
   const answer = await handleInterrupt(project, interrupt, { autoContinue: true });
 
   if (answer) await drive(project, new Command({ resume: answer }));

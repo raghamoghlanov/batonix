@@ -170,7 +170,7 @@ private to it. Inside a package imports stay relative, with the `.ts` extension.
 | `packages/workspace/src/worktree.ts` | A git worktree and branch per task; merging the branch back. |
 | `packages/workspace/src/product-commands.ts` | Reads the product's `batonix.yaml` (install / check / test commands) and runs them. |
 | `packages/workspace/src/journal.ts` | Stage journal (`.batonix/journal.json`) for resuming in the middle of a stage. |
-| `packages/workspace/src/usage.ts` | Usage ledger (`.batonix/usage.jsonl`): one line per agent run, and the totals. |
+| `packages/workspace/src/usage.ts` | Usage ledger (`.batonix/usage.jsonl`): one line per agent run, a line per limit the human reset early, and the totals. |
 | `packages/fake-agent/src/fake-claude.ts` | The fake `claude` executable (section 14); `src/index.ts` exports its path as `FAKE_CLAUDE_BIN`. |
 
 Each package keeps its tests in its own `tests/` folder, next to `src/`.
@@ -960,8 +960,9 @@ while (next !== undefined) {
   the `batonix reply` / `batonix approve` commands and exits. Never answered automatically,
   not even under `batonix resume`.
 - **Pause** `rate_limit` / `auth` (`askToWait`): under `batonix resume`
-  (`autoContinue: true`) it answers `continue` right away; otherwise it prints what to do
-  (wait until the reset time, or log in) and exits.
+  (`autoContinue: true`) it answers `continue` right away (after `askAboutLimitResets`,
+  section 7); otherwise it prints what to do (wait until the reset time, or log in) and
+  exits.
 - **Pause** `blocked` (`askBlocked`): under `batonix resume` it answers `retry` (fresh
   attempts); in a terminal it asks `[r]etry [a]bort [q]uit`.
 
@@ -995,7 +996,11 @@ function defined further down
 | `batonix configure` | Needs a terminal. `configure()` (`configure.ts`) asks, each question starting from the current settings: the workspace folder; the default agent as provider → model (the adapter's `modelOptions()`, or a typed id) → effort (only the efforts that model offers, plus "the CLI's default" unless the model id carries the effort); for each role, the default agent or its own; which gates wait for approval. A provider whose models cannot be read (agy signed out) is reported with its hint and the provider is asked again. The answers start as the current settings and live in a `Session`; the parts (`PARTS`: workspace, default agent, role agents, gates) are asked in order. Then a summary and a menu: "Save" (`saveUserConfig` writes `~/.batonix/config.yaml`, then the roles are checked as in `doctor`), "Change a part" (asks that part again, from the new answers, and shows the summary again) or "Quit without saving". Nothing is written before "Save": Ctrl+C, Ctrl+D (closed input) or Esc at any question end the prompt (`ExitPromptError`, or `AbortPromptError` through the signal `inquirerPrompter` aborts on Esc), which `prompts.ts` turns into `PromptCancelled`; `configure()` prints "Cancelled: nothing saved." and the command exits with 130. |
 | `batonix doctor` | Calls `doctor()` on every adapter: CLI installed, signed in (`agy`), no API key set. Only the providers some role uses can fail the check; the others are shown as "no role uses it". Then lists every role with its agent and `checkRoleAgents()`'s verdict, which gates wait for approval, the workspace, and the settings files in the order they are laid over each other (`settingsFiles()`: default.yaml and `~/.batonix/config.yaml`, or `$BATONIX_PIPELINE` alone). |
 
-`resume` handles four cases:
+`resume` handles four cases. Before it answers a `rate_limit` pause or a discussion,
+`answerInterrupt` calls `askAboutLimitResets` (`runner.ts`, terminal only): for each window
+the ledger has over its budget it prints the budget line and asks "Have you reset this limit
+since? [y/N]"; a yes becomes `appendLimitReset`, so the budget no longer holds on that
+reading (section 15).
 
 ```ts
 // The project was created but the graph never got its first checkpoint.
@@ -1322,7 +1327,10 @@ run that reported its usage (the stage key, provider, session id, run mode, `ok`
 `AgentUsage` fields); `readUsage` reads them back. It is append-only, so a crash loses
 nothing. The helpers sum it up: `totalUsage`, `totalsBy(records, groupOf)` (by stage, or by
 task with `taskOf`), `totalsByModel`, and `latestLimits` (the last reported state of each
-limit window). See section 15.
+limit window). `appendLimitReset(project, window)` writes a line that is no run (mode and
+stage `LIMIT_RESET`, no models): the window at 0 with no reset time. `latestLimits` takes it
+as the window's latest state until a run reports the window again; `totalUsage` and
+`totalsBy` skip it (`isAgentRun`). See section 15.
 
 ---
 
@@ -1637,6 +1645,14 @@ an answer (section 6), so a human never types an answer that would only wait. A
 window that already reset, or never said when it resets, never holds the pipeline. The
 windows are the subscription's, shared with everything else you run on it, but the ledger
 only knows what this project's agents last saw. `1` turns a threshold off.
+
+A limit reset before its time (by the human, a new plan, extra usage) is not in the ledger:
+no run reports windows while the budget holds the stages. So `batonix resume` asks in the
+terminal whether each window over the budget was reset (`askAboutLimitResets`), and a yes
+adds a limit-reset line to the ledger (`appendLimitReset`): the window reads 0% until the
+next run reports its real state. If it was not really reset, that run hits the CLI's own
+limit, which pauses as `rate_limit` again. The pause hints say so ("Reset the limit
+already? batonix resume asks about it.").
 
 **Later.** The ledger is Batonix's own record; an optional exporter to a self-hosted
 Langfuse (a trace per run, a span per stage or task, a generation per agent run with its

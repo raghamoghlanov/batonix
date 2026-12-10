@@ -187,7 +187,8 @@ The default settings are in [`pipelines/default.yaml`](https://github.com/ragham
 - `budget`: pause before a new stage once a 5-hour or 7-day subscription window is used
   past this share (default 90% and 80%). Windows are named by provider:
   `claude_five_hour`, `claude_seven_day`, and the Antigravity CLI's per model group
-  (`antigravity_gemini_five_hour`, …)
+  (`antigravity_gemini_five_hour`, …). Reset a limit before its time? `batonix resume`
+  asks about it in the terminal and goes on.
 - `defaults`: attempts, timeouts, review rounds, and an optional cap on the number of tasks
 - `defaults.agent` and `roles.<id>.agent`: which agent runs each role, as
   `<provider>/<model>`, for example `designer: { agent: antigravity/gemini-4-neon-high }`

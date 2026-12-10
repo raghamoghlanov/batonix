@@ -15,7 +15,7 @@ export interface UsageRecord extends AgentUsage {
   stage: string;
   provider: string;
   sessionId: string;
-  /** How the run was phrased: fresh, interrupted, quality or revision. */
+  /** How the run was phrased: fresh, interrupted, quality or revision; LIMIT_RESET for no run. */
   mode: string;
   ok: boolean;
 }
@@ -25,6 +25,17 @@ export interface UsageTotals extends TokenUsage {
   runs: number;
   turns: number;
   durationMs: number;
+}
+
+/**
+ * The mode of a ledger line that is not an agent run: the human said a limit
+ * window was reset before its time. It reports the window as unused, so the
+ * budget stops holding on the old reading until a run reports the real one.
+ */
+export const LIMIT_RESET = "limit-reset";
+
+export function isAgentRun(record: UsageRecord): boolean {
+  return record.mode !== LIMIT_RESET;
 }
 
 export function usageFile(project: Project): string {
@@ -46,6 +57,20 @@ export function readUsage(project: Project): UsageRecord[] {
     .map((line) => JSON.parse(line) as UsageRecord);
 }
 
+/** Records that `window` ("claude_seven_day") was reset early: unused, reset time unknown. */
+export function appendLimitReset(project: Project, window: string): void {
+  appendUsage(project, {
+    at: new Date().toISOString(),
+    stage: LIMIT_RESET,
+    provider: window.split("_")[0] ?? window,
+    sessionId: "",
+    mode: LIMIT_RESET,
+    ok: true,
+    models: {},
+    limits: { [window]: { utilization: 0 } },
+  });
+}
+
 export function zeroTokens(): TokenUsage {
   return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 };
 }
@@ -54,8 +79,9 @@ export function emptyTotals(): UsageTotals {
   return { ...zeroTokens(), runs: 0, turns: 0, durationMs: 0 };
 }
 
+/** Sums the agent runs; a limit reset is no run. */
 export function totalUsage(records: UsageRecord[]): UsageTotals {
-  return records.reduce(addRecord, emptyTotals());
+  return records.filter(isAgentRun).reduce(addRecord, emptyTotals());
 }
 
 function addRecord(totals: UsageTotals, record: UsageRecord): UsageTotals {
@@ -87,7 +113,7 @@ export function totalsBy(
 ): Map<string, UsageTotals> {
   const groups = new Map<string, UsageRecord[]>();
 
-  for (const record of records) {
+  for (const record of records.filter(isAgentRun)) {
     const group = groupOf(record);
 
     if (group) groups.set(group, [...(groups.get(group) ?? []), record]);
@@ -112,7 +138,11 @@ export function taskOf(stage: string): string | undefined {
   return stage.includes("/") ? stage.split("/")[0] : undefined;
 }
 
-/** The most recently reported state of each limit window, or nothing if none was seen. */
+/**
+ * The most recently reported state of each limit window, or nothing if none
+ * was seen. A limit reset counts as a report: the window at 0 until a run
+ * says otherwise.
+ */
 export function latestLimits(records: UsageRecord[]): Record<string, LimitWindow> {
   const latest: Record<string, LimitWindow> = {};
 
