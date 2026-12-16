@@ -33,5 +33,5 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo boundaries
-      - run: pnpm turbo run //#biome:check typecheck test build
+      - run: pnpm turbo run //#biome:check //#docs:check typecheck test build
       - run: pnpm --filter batonix pack --dry-run

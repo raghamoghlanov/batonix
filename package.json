@@ -18,6 +18,7 @@
     "biome:check": "biome ci .",
     "biome:fix": "biome check --write .",
     "boundaries": "turbo boundaries",
+    "docs:check": "node docs/map/_tools/links.ts && node docs/map/_tools/index.ts --check",
     "fake": "pnpm --filter batonix fake",
     "smoke": "pnpm --filter batonix smoke"
   },

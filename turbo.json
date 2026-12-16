@@ -24,6 +24,9 @@
     "//#biome:check": {},
     "//#biome:fix": {
       "cache": false
+    },
+    "//#docs:check": {
+      "cache": false
     }
   },
   "boundaries": {
