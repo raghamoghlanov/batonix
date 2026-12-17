@@ -31,9 +31,9 @@ inside it, so the product's own tools never see them.
 - `readIdea(arg, { discuss })`: a file, or with `--discuss` the argument text itself.
   `packages/workspace/src/project.ts:135`
 - `initProject`: folders and `git init`; the idea into `docs/00-idea.md` (with `--discuss`
-  into `docs/00-idea-raw.md`); `AGENTS.md` from the template and a `CLAUDE.md` symlink;
-  `.gitignore`; templates into `.batonix/templates/`; the first commit.
-  `packages/workspace/src/project.ts:161-213`
+  into `docs/00-idea-raw.md`); `AGENTS.md` from the template with `CLAUDE.md` and `GEMINI.md`
+  symlinks to it; `.gitignore`; templates into `.batonix/templates/`; the first commit.
+  `packages/workspace/src/project.ts:161-214`
 - `projectFolders`, `removeProject`: the repo and its `<name>.worktrees/`.
   `packages/workspace/src/project.ts:90-107`
 
@@ -43,7 +43,7 @@ On disk:
 <name>/
   docs/00-idea.md … docs/04-architecture.md, docs/tasks/, docs/reports/   product documents
   batonix.yaml               product commands (written by task T-001)
-  AGENTS.md, CLAUDE.md -> AGENTS.md
+  AGENTS.md, CLAUDE.md -> AGENTS.md, GEMINI.md -> AGENTS.md
   .batonix/                  not in git
     checkpoints.db           graph state
     journal.json             stage journal

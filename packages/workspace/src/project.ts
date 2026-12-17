@@ -195,11 +195,12 @@ function createFolders(project: Project): void {
   if (!existsSync(join(project.dir, ".git"))) git(project.dir, ["init", "-q", "-b", "main"]);
 }
 
-/** Layer 1: shared rules every agent reads automatically (CLAUDE.md links to AGENTS.md). */
+/** Layer 1: shared rules every agent reads automatically (CLAUDE.md and GEMINI.md link to AGENTS.md). */
 function writeIdeaAndRules(project: Project, idea: string, ideaFile: string): void {
   writeFileSync(join(project.dir, ideaFile), idea);
   copyFileSync(join(TEMPLATES_DIR, "AGENTS.md"), join(project.dir, "AGENTS.md"));
   symlinkSync("AGENTS.md", join(project.dir, "CLAUDE.md"));
+  symlinkSync("AGENTS.md", join(project.dir, "GEMINI.md"));
   writeFileSync(join(project.dir, ".gitignore"), ".batonix/\nnode_modules/\n.DS_Store\n");
 }
 

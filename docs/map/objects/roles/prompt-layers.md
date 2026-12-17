@@ -15,7 +15,7 @@ text for one run.
 
 | Layer | Where | How it reaches the agent |
 |---|---|---|
-| 1. Shared project rules | `AGENTS.md` in the product repo | Claude Code reads `CLAUDE.md` by itself |
+| 1. Shared project rules | `AGENTS.md` in the product repo | Claude Code reads `CLAUDE.md`, Gemini-based agents `GEMINI.md`, both symlinks to it |
 | 2. Role | `roles/<id>.md` | system prompt addition |
 | 3. Document template | `<product>/.batonix/templates/<template>.md` | named by absolute path in the task |
 | 4. Task for this run | `prompts.ts` | the prompt (`-p`) |
@@ -39,7 +39,7 @@ changes only the endings: the reply the human reads instead of a short report.
   `discussionPrompt` (the human's answer in a conversation).
   `packages/orchestrator/src/roles/prompts.ts:127-168`
 - Templates copied into `.batonix/templates/`, all but `AGENTS.md`.
-  `packages/workspace/src/project.ts:206-213`
+  `packages/workspace/src/project.ts:207-214`
 
 ## Connected to
 
