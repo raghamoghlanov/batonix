@@ -38,4 +38,5 @@ Card shape and fields: [_meta/schema.md](_meta/schema.md).
 
 - `node docs/map/_tools/index.ts`: rewrites every `_index.md`. Run it after adding a card
   or changing its title, description or status.
-- `pnpm docs:check`: every link and citation resolves and every `_index.md` is current.
+- `pnpm docs:check`: every link and citation resolves to a file git would commit, and every
+  `_index.md` is current.

@@ -10,9 +10,14 @@
 //     `:line` or `:from-to` that must not pass the end of the file. Not in docs/guides/: their
 //     how-to examples name files a reader is yet to create.
 // Web links, #anchors, {placeholders}, <placeholders> and globs are not checked.
+//
+// A path resolves only if git would commit it: a tracked file, a new file git does not ignore,
+// or a folder holding one. Build output, node_modules and other ignored leftovers on this
+// machine do not count, so the check gives the same answer here as in CI's fresh checkout.
 
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   frontField,
   linesOutsideFences,
@@ -26,6 +31,7 @@ const MARKDOWN_LINK = /\[[^\]]*\]\((<[^>]+>|[^)\s]+)\)/g;
 const CITATION = /`((?:apps|packages)\/[^`\s:]+)(?::(\d+)(?:-(\d+))?)?`/g;
 const NOT_A_PATH = /[{}<>*?|]|^[a-z]+:|^#/;
 const WITHOUT_CITATION_CHECK = ["docs/guides/"];
+const REPO_PATHS = committablePaths();
 
 interface Check {
   file: string;
@@ -128,10 +134,45 @@ function checkCitations(check: Check, line: string): void {
   }
 }
 
+/** Every file git would commit, and every folder above one, relative to the repo root. */
+function committablePaths(): Set<string> {
+  const output = execFileSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate"],
+    { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+
+  const paths = new Set<string>();
+
+  for (const file of output.split("\n").filter(Boolean)) {
+    const parts = file.split("/");
+
+    for (let depth = 1; depth <= parts.length; depth += 1) {
+      paths.add(parts.slice(0, depth).join("/"));
+    }
+  }
+
+  return paths;
+}
+
+function inRepo(path: string): boolean {
+  const relativePath = relative(REPO_ROOT, path).split(sep).join("/");
+
+  if (relativePath === "") {
+    return true;
+  }
+
+  if (relativePath.startsWith("..")) {
+    return existsSync(path);
+  }
+
+  return REPO_PATHS.has(relativePath);
+}
+
 function expectPath(check: Check, path: string, label: string): boolean {
   check.checked += 1;
 
-  if (existsSync(path)) {
+  if (inRepo(path)) {
     return true;
   }
 

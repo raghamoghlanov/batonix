@@ -32,4 +32,5 @@ Update the affected tables and diagrams, not only the text.
 ## Check
 
 `pnpm docs:check`: every link and `path:line` citation resolves, and every `_index.md` is
-current. CI runs it.
+current. CI runs it. A path resolves only if git would commit it, so build output and other
+ignored files cannot be cited: name them in prose ("the `dist/` folder of `apps/cli`").

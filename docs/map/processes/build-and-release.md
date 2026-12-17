@@ -16,8 +16,9 @@ How the monorepo is checked and how the one published package, `batonix`, is bui
 
 The packages' sources and `@batonix/assets`. Turborepo runs `typecheck`, `test` and the root
 Biome and docs tasks; `pnpm build` (run by `prepack`) bundles `apps/cli/src/cli.ts` with every
-`@batonix/*` package and copies the assets beside it. `apps/cli/dist/` (`bin/cli.js`, `roles/`,
-`templates/`, `pipelines/`) and a tarball with it, `examples/`, `README.md`, `LICENSE`.
+`@batonix/*` package and copies the assets beside it. The build output, the `dist/` folder of
+`apps/cli` (`bin/cli.js`, `roles/`, `templates/`, `pipelines/`), and a tarball with it,
+`examples/`, `README.md`, `LICENSE`.
 
 ## Why this shape
 
