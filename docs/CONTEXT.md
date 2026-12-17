@@ -5,7 +5,7 @@ The code is the source of truth; these files cite it.
 
 | Folder / file | Holds | Open it when |
 |---|---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | The overview, the package and file maps, the diagrams | You need the big picture |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The overview: the pipeline, the layers, one run end to end | You need the big picture |
 | [guides/](guides/) | How-to guides: the LangGraph primer, adding a stage, testing without a subscription | You are new to LangGraph, add a stage, or test a change |
 | [rules/](rules/) | The rules for changing this repo, one file per topic | `AGENTS.md` routes you to one |
 | [map/](map/CONTEXT.md) | The system map: one card per noun and per movement, and what a change hits | You are about to change a part of the code |

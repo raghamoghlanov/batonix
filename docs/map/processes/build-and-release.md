@@ -2,7 +2,7 @@
 type: process
 universe: live
 status: verified
-verified: 2026-12-16 @ c31a8cf
+verified: 2026-12-17 @ bc7119f
 consumes: []
 produces: []
 description: "From the workspace to the npm package: Turborepo tasks, the tsdown bundle, the assets copy, CI."
@@ -45,8 +45,12 @@ defines, so they run in parallel yet miss the cache when an imported package cha
    folders. `apps/cli/tsdown.config.ts:10-21`
 3. Package: `bin`, `files`, `prepack` (build, copy `README.md` and `LICENSE` in), `postpack`
    (remove them). `apps/cli/package.json:26-40`
-4. Assets found one folder up from the code: `packages/assets/src/index.ts:8`
-5. CI: `turbo boundaries`, `turbo run //#biome:check //#docs:check typecheck test build`,
+4. Assets found one folder up from the code: `packages/assets/src/index.ts:8`. The version,
+   `BATONIX_VERSION`, is read from `package.json`, which tsdown inlines into the bundle.
+   `apps/cli/src/version.ts:4`
+5. Shared settings: every `tsconfig.json` extends `packages/typescript-config/base.json`
+   (`strict`, `erasableSyntaxOnly`, `noEmit`, …); `biome.json` lints and formats the whole repo.
+6. CI: `turbo boundaries`, `turbo run //#biome:check //#docs:check typecheck test build`,
    `pnpm --filter batonix pack --dry-run`; `.turbo/cache` kept between runs.
 
 ## If you change this

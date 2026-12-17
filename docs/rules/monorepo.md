@@ -1,12 +1,13 @@
 # Monorepo
 
 How packages depend on each other. What each package holds:
-[ARCHITECTURE.md, File map](../ARCHITECTURE.md#2-file-map).
+[AGENTS.md, Where code lives](../../AGENTS.md#where-code-lives).
 
 - Use **pnpm** (the version in `packageManager`), never npm or yarn, inside the repo.
 - A package declares every dependency it imports in its own `package.json`. Shared
   versions live in the `catalog` of `pnpm-workspace.yaml`: write `"catalog:"`, not a
-  version. Internal packages are `"workspace:*"`.
+  version. Internal packages are `"workspace:*"`. A dependency that runs an install script
+  must be allowed in `allowBuilds` there.
 - Import another package by name and subpath (`@batonix/core/errors`), never by a relative
   path out of the package. A module others may import gets its own entry in `exports`; do
   not add barrel files.

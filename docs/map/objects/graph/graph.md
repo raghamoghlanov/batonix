@@ -3,7 +3,7 @@ type: object
 cluster: graph
 universe: live
 status: verified
-verified: 2026-12-16 @ c31a8cf
+verified: 2026-12-17 @ bc7119f
 entity: packages/orchestrator/src/graph/graph.ts
 description: "The LangGraph graph: its nodes, edges, the router that picks the next node, and the SQLite checkpointer."
 ---
@@ -65,7 +65,36 @@ Designer and Data Analyst run one after another, not in parallel: the data model
 from the screens and flows of the UX spec. Tasks also run one at a time: each still gets its
 own worktree and branch, so running several at once later only changes `pick_task`.
 
-The graph as a diagram: `docs/ARCHITECTURE.md`, section 3.
+```mermaid
+graph LR
+  START((START)) -- "--discuss" --> PS[product-strategist]
+  PS --> DI[discuss_idea]
+  DI -- reply --> PS
+  DI -- accept --> BA
+  START -- "idea file" --> BA[business-analyst]
+  BA --> GP[gate_prd]
+  GP -- approve --> DS[designer]
+  GP -- reject --> BA
+  DS --> DA[data-analyst]
+  DA --> AR[architect]
+  AR --> GA[gate_arch]
+  GA -- approve --> TL[tech-lead]
+  GA -- reject --> AR
+  TL --> GT[gate_tasks]
+  GT -- approve --> PICK[pick_task]
+  GT -- reject --> TL
+  PICK -- feature --> QA[qa]
+  PICK -- "setup / chore" --> DEV[developer]
+  QA --> DEV
+  DEV --> REV[reviewer]
+  REV -- changes --> DEV
+  REV -- approve --> MERGE[merge_task]
+  MERGE --> PICK
+  PICK -- "all tasks merged" --> END((END))
+  ANY["any role node"] -. "pause != null" .-> WAIT[await_human]
+  WAIT -. "next = that stage" .-> ANY
+  WAIT -- abort --> END
+```
 
 ## Connected to
 

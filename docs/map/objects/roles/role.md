@@ -3,7 +3,7 @@ type: object
 cluster: roles
 universe: live
 status: verified
-verified: 2026-12-16 @ c31a8cf
+verified: 2026-12-17 @ bc7119f
 entity: packages/orchestrator/src/roles/roles.ts
 description: "One role: roles/<id>.md (frontmatter and instructions), its RoleId, and the agent and limits the settings give it."
 ---
@@ -24,7 +24,9 @@ an error, not a value nobody reads.
 
 - Frontmatter: `id` (must match the file name), `title`, `allowed_tools`, `inputs`,
   `outputs`, `template`, optional `max_attempts` and `timeout_minutes`; the body becomes
-  `instructions`. `packages/orchestrator/src/roles/roles.ts:24-33`
+  `instructions`. `packages/orchestrator/src/roles/roles.ts:24-33`. The split into
+  frontmatter and body is `splitFrontmatter`, which task files share.
+  `packages/orchestrator/src/artifacts/frontmatter.ts:4`
 - `RoleSpec`: the frontmatter plus `provider`, `model`, `effort` from the
   [pipeline settings](pipeline-settings.md). `packages/orchestrator/src/roles/roles.ts:37-52`
 - Limits: `roles.<id>` in the pipeline, else the role file, else `defaults`.

@@ -4,6 +4,9 @@ What the parts of Batonix are, how they move, and what else moves when you chang
 The code is the source of truth: a card cites it by `path:line` and never restates it at
 length. If a card and the code disagree, the code wins and the card is fixed.
 
+This file is the map's entry. There is no `map/AGENTS.md`: the root `AGENTS.md` routes here in
+one hop, and a second `AGENTS.md` would be a second entry file and a third meaning of that name.
+
 ## How to walk it
 
 1. Open the `_index.md` of the cluster you need (below). One line per card, with its status.

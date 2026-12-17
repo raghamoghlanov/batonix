@@ -2,7 +2,7 @@
 type: process
 universe: live
 status: verified
-verified: 2026-12-16 @ c31a8cf
+verified: 2026-12-17 @ bc7119f
 consumes: [../objects/workspace/product-repo.md, ../objects/graph/graph-state.md, ../objects/workspace/journal.md, ../objects/workspace/usage-ledger.md]
 produces: [../objects/roles/user-config.md]
 description: "The batonix commands: what each one reads, and which call it hands the work to."
@@ -44,6 +44,10 @@ checkpoint, journal, ledger and logs, never the agents.
 | `doctor` | `checkSetup` `apps/cli/src/cli.ts:463` | every adapter's `doctor()`, `checkRoleAgents`, `settingsFiles` |
 
 The command table: `apps/cli/src/cli.ts:47-138`.
+
+`configure` and `remove` ask through a `Prompter` (`apps/cli/src/prompts.ts:15`):
+`inquirerPrompter` in the terminal, a script in tests. Ctrl+C, Ctrl+D or Esc at any question
+becomes `PromptCancelled` (`apps/cli/src/prompts.ts:23`), which `cli.ts` turns into exit 130.
 
 ## If you change this
 

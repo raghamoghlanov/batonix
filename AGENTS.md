@@ -41,6 +41,7 @@ too when you changed `docs/`.
 | `packages/core/` | Errors, role ids, the `AgentAdapter` interface, settings, child env, terminal output |
 | `packages/assets/` | `roles/`, `templates/`, `pipelines/` |
 | `packages/fake-agent/` | The fake `claude` for the end-to-end tests |
+| `packages/typescript-config/` | The shared `base.json` every `tsconfig.json` extends |
 | `packages/*/tests/` | vitest tests, next to the code they test |
 
 ## Where to go

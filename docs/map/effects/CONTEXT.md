@@ -55,7 +55,8 @@ change moved or deleted: that names the card to fix, too.
 | You are changing | Open |
 |---|---|
 | A package, its `exports` or dependencies, a Turborepo task, the build | [build-and-release](../processes/build-and-release.md); rules: [monorepo](../../rules/monorepo.md) |
-| A file in a package's `src/` (add, rename, remove) | The card whose `entity:` or citations name it (`grep -rl <path> docs/map`), and the file table in `docs/ARCHITECTURE.md`, section 2 |
+| A file in a package's `src/` (add, rename, remove) | The card whose `entity:` or citations name it (`grep -rl <path> docs/map`); a new file with no card goes on the card of the code that uses it |
+| A package (add, rename, remove) | `AGENTS.md` (Where code lives), [build-and-release](../processes/build-and-release.md); rules: [monorepo](../../rules/monorepo.md) |
 
 ## Pointing in from outside
 

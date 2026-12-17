@@ -18,7 +18,7 @@ batonix run "a reminder to water my houseplants" --discuss --name plant-reminder
 
 > **Status: early alpha (0.1).** The whole pipeline from idea to merged code works, and so
 > do gates, resume and cost tracking. Agents run on Claude Code or the Antigravity CLI. The security
-> stage is not built yet. See the [roadmap](https://github.com/raghamoghlanov/batonix/blob/main/ROADMAP.md).
+> stage is not built yet.
 
 ## Why Batonix
 
